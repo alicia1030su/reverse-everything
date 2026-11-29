@@ -69,8 +69,8 @@ try {
   const buildDir = path.join(work, 'build'); await mkdir(buildDir, { recursive: true });
   const candidate = path.join(buildDir, 'candidate.so');
   const runner = path.join(work, 'hidden_runner');
-  const worker = path.join(work, 'candidate_worker');
-  const workerSource = path.join(root, 'tests', 'fixtures', 'blind', 'candidate_worker.c');
+  const worker = path.join(work, 'persistent_worker');
+  const workerSource = path.join(root, 'tests', 'fixtures', 'blind', 'persistent_worker.c');
   const candidateSource = path.join(buildDir, 'candidate.c');
   await copyFile(path.resolve(implementation), candidateSource);
   const sandboxCheck = spawnSync('bwrap', ['--version'], { encoding: 'utf8', shell: false, windowsHide: true, timeout: 10_000, env: safeEnv });
@@ -83,7 +83,7 @@ try {
   run(process.env.CC ?? 'cc', ['-O2', '-Wall', '-Wextra', workerSource, '-ldl', '-o', worker]);
   const quote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
   const wrapper = path.join(work, 'sandbox-worker.sh');
-  await writeFile(wrapper, `#!/bin/sh\nexec /usr/bin/prlimit --as=268435456 --cpu=5 --nproc=32 --fsize=8388608 --nofile=64 bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp --bind "$1" /candidate.so --ro-bind ${quote(worker)} /worker --chdir /tmp /worker /candidate.so\n`, { mode: 0o700 });
+  await writeFile(wrapper, `#!/bin/sh\nexec /usr/bin/prlimit --as=268435456 --cpu=60 --nproc=32 --fsize=8388608 --nofile=64 bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp --bind "$1" /candidate.so --ro-bind ${quote(worker)} /worker --chdir /tmp /worker /candidate.so\n`, { mode: 0o700 });
   const result = await runIsolated(runner, [binary, candidate, wrapper]);
   const match = result.stdout.trim().match(/^PASS (\d+)$/);
   if (!match) throw new Error(`Hidden runner did not report PASS: ${result.stdout.trim()} ${result.stderr.trim()}`);
