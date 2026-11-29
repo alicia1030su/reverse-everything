@@ -81,7 +81,16 @@ try {
   let lastValidationError = null;
   for (let attempt = 1; attempt <= BLIND_RECONSTRUCTION_MAX_ATTEMPTS; attempt++) {
     const prompt = attempt === 1 ? initialPrompt : retryPrompt;
-    const completion = await service.complete({ role: 'code', taskId: stage, requiredCapabilities: ['structuredOutput'], maxTokens: BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest, system: BLIND_RECONSTRUCTION_SYSTEM_PROMPT, prompt, schema });
+    let completion;
+    try {
+      completion = await service.complete({ role: 'code', taskId: stage, requiredCapabilities: ['structuredOutput'], maxTokens: BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest, system: BLIND_RECONSTRUCTION_SYSTEM_PROMPT, prompt, schema });
+    } catch (error) {
+      const message = String(error instanceof Error ? error.message : error).split(apiKey).join('[REDACTED]');
+      report.attempts.push({ attempt, validationStatus: 'MODEL_ERROR', error: message });
+      if (attempt === BLIND_RECONSTRUCTION_MAX_ATTEMPTS) throw error;
+      console.error(`Blind model attempt ${attempt} failed; retrying within the configured budget`);
+      continue;
+    }
     if (!completion.parsed || typeof completion.parsed !== 'object' || typeof completion.parsed.source !== 'string') throw new Error('Model did not return C source');
     if (!completion.requestId || completion.finishReason !== 'stop' || completion.usageSource !== 'provider' || completion.refusal) throw new Error('Model response lacks complete provider evidence');
     const candidateSource = normalizeBlindCandidateSource(completion.parsed.source);
