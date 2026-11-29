@@ -5,7 +5,7 @@ import { copyFile, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'n
 import os from 'node:os';
 import path from 'node:path';
 import { runWithNamespaceRetry } from './namespace-retry.mjs';
-import { BLIND_COMPILE_SANDBOX_LIMITS, BLIND_RUNTIME_SANDBOX_LIMITS, prlimitArgs } from './blind-sandbox-policy.mjs';
+import { buildBlindCompileArgs, buildBlindRuntimeArgs } from './blind-sandbox-policy.mjs';
 
 const args = process.argv.slice(2);
 const value = name => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
@@ -76,7 +76,8 @@ try {
   await copyFile(path.resolve(implementation), candidateSource);
   const sandboxCheck = spawnSync('bwrap', ['--version'], { encoding: 'utf8', shell: false, windowsHide: true, timeout: 10_000, env: safeEnv });
   if (sandboxCheck.error || sandboxCheck.status !== 0) throw new Error('bubblewrap (bwrap) is required for isolated blind candidate compilation and execution');
-  await runIsolated('/usr/bin/prlimit', [...prlimitArgs(BLIND_COMPILE_SANDBOX_LIMITS), 'bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv', '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--bind', buildDir, '/work', '--chdir', '/work', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp', '/usr/bin/cc', '-shared', '-fPIC', '-O2', '-Wl,--build-id=none', 'candidate.c', '-o', 'candidate.so']);
+  const compileArgs = buildBlindCompileArgs(buildDir);
+  await runIsolated(compileArgs[0], compileArgs.slice(1));
   await copyFile(candidate, path.join(path.dirname(output), 'candidate.so'));
   report.candidateExecutableSha256 = await sha256(path.join(path.dirname(output), 'candidate.so'));
   report.buildPassed = true;
@@ -84,7 +85,8 @@ try {
   run(process.env.CC ?? 'cc', ['-O2', '-Wall', '-Wextra', workerSource, '-ldl', '-o', worker]);
   const quote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
   const wrapper = path.join(work, 'sandbox-worker.sh');
-  await writeFile(wrapper, `#!/bin/sh\nexec /usr/bin/prlimit ${prlimitArgs(BLIND_RUNTIME_SANDBOX_LIMITS).join(' ')} bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp --bind "$1" /candidate.so --ro-bind ${quote(worker)} /worker --chdir /tmp /worker /candidate.so\n`, { mode: 0o700 });
+  const runtimeArgs = buildBlindRuntimeArgs({ worker, candidate });
+  await writeFile(wrapper, `#!/bin/sh\nexec ${runtimeArgs.map(quote).join(' ')}\n`, { mode: 0o700 });
   const result = await runIsolated(runner, [binary, candidate, wrapper]);
   const match = result.stdout.trim().match(/^PASS (\d+)$/);
   if (!match) throw new Error(`Hidden runner did not report PASS: ${result.stdout.trim()} ${result.stderr.trim()}`);
