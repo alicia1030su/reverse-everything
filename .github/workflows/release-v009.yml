@@ -62,7 +62,7 @@ jobs:
   candidate-linux:
     needs: freeze
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     outputs:
       commit: ${{ steps.meta.outputs.commit }}
       run_id: ${{ steps.meta.outputs.run_id }}
