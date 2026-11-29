@@ -5,9 +5,12 @@ import {
   BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS,
   BLIND_RECONSTRUCTION_SYSTEM_PROMPT,
   buildBlindReconstructionPrompt,
+  buildBlindReconstructionRepairPrompt,
   buildBlindReconstructionRetryPrompt,
   estimateBlindReconstructionReservedTokens,
+  isBlindCompilerFailure,
   isRetryableBlindValidation,
+  normalizeBlindCandidateSource,
 } from '../../scripts/blind-reconstruction-policy.mjs';
 
 describe('blind reconstruction model budget', () => {
@@ -34,11 +37,28 @@ describe('blind reconstruction model budget', () => {
     expect(retry).not.toMatch(/round=|length=|expected=|actual=/);
   });
 
-  it('retries behavioral failures but not build or sandbox failures', () => {
+  it('normalizes Markdown fences without changing ordinary C source', () => {
+    expect(normalizeBlindCandidateSource('```c\nint re_run(void) { return 0; }\n```')).toBe('int re_run(void) { return 0; }\n');
+    const source = '#include <stddef.h>\nint re_run(void) { return 0; }\n';
+    expect(normalizeBlindCandidateSource(source)).toBe(source);
+  });
+
+  it('provides compiler diagnostics for a bounded repair prompt', () => {
+    const prompt = buildBlindReconstructionRepairPrompt({ payload: 'evidence' }, 'int re_run(void) { return r9; }', 'candidate.c:1:1: error: r9 undeclared');
+    expect(prompt).toContain('Compiler diagnostics:');
+    expect(prompt).toContain('candidate.c:1:1: error: r9 undeclared');
+    expect(prompt).toContain('Previous candidate source:');
+    expect(prompt).toContain('do not use Markdown fences');
+  });
+
+  it('retries behavioral and compiler failures but not sandbox failures', () => {
     expect(isRetryableBlindValidation({ buildPassed: true, error: 'mismatch round=2 length=2' })).toBe(true);
     expect(isRetryableBlindValidation({ buildPassed: true }, 'candidate protocol failure round=3')).toBe(true);
-    expect(isRetryableBlindValidation({ buildPassed: false, error: 'compiler failed' })).toBe(false);
+    expect(isRetryableBlindValidation({ buildPassed: false }, 'candidate.c:1:1: error: r9 undeclared')).toBe(true);
+    expect(isRetryableBlindValidation({ buildPassed: false }, 'bwrap: Creating new namespace failed')).toBe(false);
     expect(isRetryableBlindValidation(null, 'bwrap: Creating new namespace failed')).toBe(false);
+    expect(isBlindCompilerFailure('candidate.c:1:1: error: invalid C')).toBe(true);
+    expect(isBlindCompilerFailure('/usr/bin/prlimit failed: bwrap: Creating new namespace failed')).toBe(false);
   });
 
   it('reserves enough task tokens for two largest prompts plus structured output', () => {
