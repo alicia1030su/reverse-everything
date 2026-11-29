@@ -9,7 +9,7 @@ import { ModelProviderService } from '../packages/autopilot/dist/providers.js';
 import { ProgramQuery } from '../packages/program-ir/dist/query.js';
 import { assertProgramIr } from '../packages/program-ir/dist/program.js';
 import { serializeModelResponseEvidence } from './model-evidence.mjs';
-import { BLIND_RECONSTRUCTION_LIMITS, BLIND_RECONSTRUCTION_SYSTEM_PROMPT, buildBlindReconstructionPrompt, estimateBlindReconstructionReservedTokens } from './blind-reconstruction-policy.mjs';
+import { BLIND_RECONSTRUCTION_LIMITS, BLIND_RECONSTRUCTION_MAX_ATTEMPTS, BLIND_RECONSTRUCTION_SYSTEM_PROMPT, buildBlindReconstructionPrompt, buildBlindReconstructionRetryPrompt, estimateBlindReconstructionReservedTokens, isRetryableBlindValidation } from './blind-reconstruction-policy.mjs';
 
 const args = process.argv.slice(2);
 const value = name => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
@@ -30,7 +30,7 @@ const root = process.cwd();
 const binary = path.join(root, 'tests', 'fixtures', 'blind', `libcase_${caseId}.so`);
 const startedAt = new Date().toISOString();
 const stage = `blind-reconstruction-${caseId}`;
-const report = { schemaVersion: 1, caseId, stage, status: 'FAILED', startedAt, completedAt: null, sourceExposedToAgent: false, independentAnswerSeparated: true, binarySha256: null, implementationSha256: null, hiddenTestsPath: null, modelRequest: null, error: null };
+const report = { schemaVersion: 1, caseId, stage, status: 'FAILED', startedAt, completedAt: null, sourceExposedToAgent: false, independentAnswerSeparated: true, binarySha256: null, implementationSha256: null, hiddenTestsPath: null, modelRequest: null, attempts: [], error: null };
 await mkdir(outputDir, { recursive: true });
 
 async function sha256(file) { const hash = createHash('sha256'); for await (const chunk of (await open(file)).createReadStream()) hash.update(chunk); return hash.digest('hex'); }
@@ -66,33 +66,50 @@ try {
     instructions: detail.blocks.flatMap(block => block.instructionIds).map(id => result.programIr.instructions.find(item => item.id === id)).filter(Boolean).map(item => ({ address: item.address, mnemonic: item.mnemonic, bytes: item.bytes ?? null, pcode: item.pcode ?? [] })),
     callees: detail.callees.map(item => item.name), data: detail.data, evidence: detail.evidence, limitations: result.programIr.limitations,
   };
-  const prompt = buildBlindReconstructionPrompt(context);
-  if (estimateBlindReconstructionReservedTokens(prompt) > BLIND_RECONSTRUCTION_LIMITS.maxTokensPerTask) throw new Error('Blind reconstruction prompt exceeds the configured task token budget');
+  const initialPrompt = buildBlindReconstructionPrompt(context);
+  const retryPrompt = buildBlindReconstructionRetryPrompt(context);
+  const maxReservedTokens = Math.max(estimateBlindReconstructionReservedTokens(initialPrompt), estimateBlindReconstructionReservedTokens(retryPrompt));
+  if (maxReservedTokens * BLIND_RECONSTRUCTION_MAX_ATTEMPTS > BLIND_RECONSTRUCTION_LIMITS.maxTokensPerTask) throw new Error('Blind reconstruction attempts exceed the configured task token budget');
   const schema = { type: 'object', properties: { source: { type: 'string', minLength: 1 }, notes: { type: 'array', items: { type: 'string' } } }, required: ['source', 'notes'], additionalProperties: false };
   const secrets = new Map([['validation-key', apiKey]]);
   const service = new ModelProviderService({
     secretStore: { get: async ref => secrets.get(ref) ?? null, set: async (ref, value) => { secrets.set(ref, value); }, delete: async ref => { secrets.delete(ref); }, has: async ref => secrets.has(ref) },
     providers: [{ id: 'blind-reconstruction', name: 'Blind reconstruction provider', kind: 'openai-compatible', baseUrl, model, apiKeyRef: 'validation-key', enabled: true, priority: 1, roles: ['code'], capabilities: { chat: true, stream: false, tools: false, structuredOutput: true, vision: false }, limits: { ...BLIND_RECONSTRUCTION_LIMITS }, createdAt: startedAt, updatedAt: startedAt }],
   });
-  const completion = await service.complete({ role: 'code', taskId: stage, requiredCapabilities: ['structuredOutput'], maxTokens: BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest, system: BLIND_RECONSTRUCTION_SYSTEM_PROMPT, prompt, schema });
-  if (!completion.parsed || typeof completion.parsed !== 'object' || typeof completion.parsed.source !== 'string') throw new Error('Model did not return C source');
-  if (!completion.requestId || completion.finishReason !== 'stop' || completion.usageSource !== 'provider' || completion.refusal) throw new Error('Model response lacks complete provider evidence');
-  const implementation = path.join(outputDir, 'candidate.c'); await writeFile(implementation, completion.parsed.source, 'utf8');
-  report.implementationSha256 = await sha256(implementation);
-  const promptSha256 = sha(prompt);
+  const implementation = path.join(outputDir, 'candidate.c');
   const promptPath = 'model-prompt.txt'; const evidencePath = 'model-response.json';
-  await writeFile(path.join(outputDir, promptPath), prompt, 'utf8');
-  const responseEvidence = serializeModelResponseEvidence({ stage, requestId: completion.requestId, finishReason: completion.finishReason, usageSource: completion.usageSource, refusal: completion.refusal, usage: completion.usage, promptSha256, provider: 'openai-compatible', model, response: completion.content, parsed: completion.parsed });
-  await writeFile(path.join(outputDir, evidencePath), responseEvidence.serialized, 'utf8');
-  const responseSha256 = responseEvidence.sha256;
-  report.modelRequest = { stage, requestId: completion.requestId, finishReason: completion.finishReason, usageSource: completion.usageSource, refusal: completion.refusal, usage: completion.usage, promptSha256, responseSha256, promptPath, evidencePath };
-  const hidden = path.join(outputDir, 'hidden-tests.json');
-  const safeEnv = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'TEMP', 'LANG', 'LC_ALL', 'CC'].filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
-  const validation = spawnSync(process.execPath, ['scripts/validate-blind-implementation.mjs', '--case', caseId, '--implementation', implementation, '--confirm-isolated', '--output', hidden], { cwd: root, encoding: 'utf8', shell: false, windowsHide: true, timeout: 180_000, maxBuffer: 1_000_000, env: safeEnv });
-  if (validation.error || validation.status !== 0) throw new Error(`Blind validation failed: ${validation.error?.message || validation.stderr || validation.stdout || `exit ${validation.status}`}`);
-  const hiddenReport = JSON.parse(await readFile(hidden, 'utf8'));
-  report.hiddenTestsPath = path.relative(outputDir, hidden).split(path.sep).join('/');
-  report.status = hiddenReport.status === 'PASSED' ? 'PASSED' : 'FAILED';
+  let lastValidationError = null;
+  for (let attempt = 1; attempt <= BLIND_RECONSTRUCTION_MAX_ATTEMPTS; attempt++) {
+    const prompt = attempt === 1 ? initialPrompt : retryPrompt;
+    const completion = await service.complete({ role: 'code', taskId: stage, requiredCapabilities: ['structuredOutput'], maxTokens: BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest, system: BLIND_RECONSTRUCTION_SYSTEM_PROMPT, prompt, schema });
+    if (!completion.parsed || typeof completion.parsed !== 'object' || typeof completion.parsed.source !== 'string') throw new Error('Model did not return C source');
+    if (!completion.requestId || completion.finishReason !== 'stop' || completion.usageSource !== 'provider' || completion.refusal) throw new Error('Model response lacks complete provider evidence');
+    await writeFile(implementation, completion.parsed.source, 'utf8');
+    report.implementationSha256 = await sha256(implementation);
+    const promptSha256 = sha(prompt);
+    await writeFile(path.join(outputDir, promptPath), prompt, 'utf8');
+    const responseEvidence = serializeModelResponseEvidence({ stage, requestId: completion.requestId, finishReason: completion.finishReason, usageSource: completion.usageSource, refusal: completion.refusal, usage: completion.usage, promptSha256, provider: 'openai-compatible', model, response: completion.content, parsed: completion.parsed });
+    await writeFile(path.join(outputDir, evidencePath), responseEvidence.serialized, 'utf8');
+    report.modelRequest = { stage, requestId: completion.requestId, finishReason: completion.finishReason, usageSource: completion.usageSource, refusal: completion.refusal, usage: completion.usage, promptSha256, responseSha256: responseEvidence.sha256, promptPath, evidencePath };
+    report.attempts.push({ attempt, requestId: completion.requestId, implementationSha256: report.implementationSha256, promptSha256, responseSha256: responseEvidence.sha256, validationStatus: 'FAILED' });
+    lastValidationError = null;
+    const hidden = path.join(outputDir, 'hidden-tests.json');
+    const safeEnv = Object.fromEntries(['PATH', 'HOME', 'TMPDIR', 'TEMP', 'LANG', 'LC_ALL', 'CC'].filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]));
+    const validation = spawnSync(process.execPath, ['scripts/validate-blind-implementation.mjs', '--case', caseId, '--implementation', implementation, '--confirm-isolated', '--output', hidden], { cwd: root, encoding: 'utf8', shell: false, windowsHide: true, timeout: 180_000, maxBuffer: 1_000_000, env: safeEnv });
+    report.hiddenTestsPath = path.relative(outputDir, hidden).split(path.sep).join('/');
+    const hiddenReport = await readFile(hidden, 'utf8').then(text => JSON.parse(text)).catch(() => null);
+    if (!validation.error && validation.status === 0 && hiddenReport?.status === 'PASSED') {
+      report.attempts.at(-1).validationStatus = 'PASSED';
+      report.status = 'PASSED';
+      break;
+    }
+    const details = validation.error?.message || validation.stderr || validation.stdout || `exit ${validation.status}`;
+    lastValidationError = new Error(`Blind validation failed: ${details}`);
+    const retryable = isRetryableBlindValidation(hiddenReport, details);
+    if (!retryable || attempt === BLIND_RECONSTRUCTION_MAX_ATTEMPTS) throw lastValidationError;
+    console.error(`Blind candidate attempt ${attempt} failed behavioral validation; retrying without hidden-test details`);
+  }
+  if (report.status !== 'PASSED') throw lastValidationError ?? new Error('Blind reconstruction did not pass validation');
 } catch (error) {
   report.error = apiKey ? String(error instanceof Error ? error.message : error).split(apiKey).join('[REDACTED]') : String(error instanceof Error ? error.message : error);
 } finally {

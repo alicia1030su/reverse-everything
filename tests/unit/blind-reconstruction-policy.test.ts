@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   BLIND_RECONSTRUCTION_LIMITS,
+  BLIND_RECONSTRUCTION_MAX_ATTEMPTS,
   BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS,
   BLIND_RECONSTRUCTION_SYSTEM_PROMPT,
   buildBlindReconstructionPrompt,
+  buildBlindReconstructionRetryPrompt,
   estimateBlindReconstructionReservedTokens,
+  isRetryableBlindValidation,
 } from '../../scripts/blind-reconstruction-policy.mjs';
 
 describe('blind reconstruction model budget', () => {
@@ -23,10 +26,29 @@ describe('blind reconstruction model budget', () => {
     expect(prompt).toContain('Source code was not provided.');
   });
 
-  it('reserves enough task tokens for the largest prompt plus structured output', () => {
-    const prompt = buildBlindReconstructionPrompt({ payload: 'x'.repeat(BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS * 2) });
-    const estimatedInputTokens = Math.ceil((BLIND_RECONSTRUCTION_SYSTEM_PROMPT.length + prompt.length) / 4);
-    expect(estimateBlindReconstructionReservedTokens(prompt)).toBe(estimatedInputTokens + BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest);
-    expect(estimateBlindReconstructionReservedTokens(prompt)).toBeLessThanOrEqual(BLIND_RECONSTRUCTION_LIMITS.maxTokensPerTask);
+  it('allows one independent behavioral retry without exposing hidden tests', () => {
+    const retry = buildBlindReconstructionRetryPrompt({ payload: 'evidence' });
+    expect(BLIND_RECONSTRUCTION_MAX_ATTEMPTS).toBe(2);
+    expect(retry).toContain('failed isolated behavioral validation');
+    expect(retry).toContain('Re-derive the implementation from the same evidence');
+    expect(retry).not.toMatch(/round=|length=|expected=|actual=/);
+  });
+
+  it('retries behavioral failures but not build or sandbox failures', () => {
+    expect(isRetryableBlindValidation({ buildPassed: true, error: 'mismatch round=2 length=2' })).toBe(true);
+    expect(isRetryableBlindValidation({ buildPassed: true }, 'candidate protocol failure round=3')).toBe(true);
+    expect(isRetryableBlindValidation({ buildPassed: false, error: 'compiler failed' })).toBe(false);
+    expect(isRetryableBlindValidation(null, 'bwrap: Creating new namespace failed')).toBe(false);
+  });
+
+  it('reserves enough task tokens for two largest prompts plus structured output', () => {
+    const context = { payload: 'x'.repeat(BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS * 2) };
+    const prompts = [buildBlindReconstructionPrompt(context), buildBlindReconstructionRetryPrompt(context)];
+    for (const prompt of prompts) {
+      const estimatedInputTokens = Math.ceil((BLIND_RECONSTRUCTION_SYSTEM_PROMPT.length + prompt.length) / 4);
+      expect(estimateBlindReconstructionReservedTokens(prompt)).toBe(estimatedInputTokens + BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest);
+    }
+    const reserved = Math.max(...prompts.map(estimateBlindReconstructionReservedTokens)) * BLIND_RECONSTRUCTION_MAX_ATTEMPTS;
+    expect(reserved).toBeLessThanOrEqual(BLIND_RECONSTRUCTION_LIMITS.maxTokensPerTask);
   });
 });
