@@ -37,6 +37,8 @@ describe('blind sandbox resource policy', () => {
     expect(namespaceIndex).toBeGreaterThan(0);
     expect(prlimitIndex).toBeGreaterThan(namespaceIndex);
     expect(args.slice(prlimitIndex)).toContain('--nproc=64');
+    expect(args).toContain('/usr/bin/gcc');
+    expect(args).toContain('/etc');
     expect(args.at(-1)).toBe('candidate.so');
   });
 

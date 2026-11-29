@@ -30,11 +30,11 @@ export function prlimitArgs(limits) {
 export function buildBlindCompileArgs(buildDir) {
   return [
     'bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
-    '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64',
+    '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64', '--ro-bind', '/etc', '/etc',
     '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--bind', buildDir, '/work',
     '--chdir', '/work', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp',
     '/usr/bin/prlimit', ...prlimitArgs(BLIND_COMPILE_SANDBOX_LIMITS),
-    '/usr/bin/cc', '-shared', '-fPIC', '-O2', '-Wl,--build-id=none', 'candidate.c', '-o', 'candidate.so',
+    '/usr/bin/gcc', '-shared', '-fPIC', '-O2', '-Wl,--build-id=none', 'candidate.c', '-o', 'candidate.so',
   ];
 }
 
