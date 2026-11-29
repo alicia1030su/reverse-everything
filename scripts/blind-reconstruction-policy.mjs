@@ -6,7 +6,7 @@ export const BLIND_RECONSTRUCTION_LIMITS = Object.freeze({
   retries: 1,
   rateLimitPerMinute: 30,
   maxTokensPerRequest: 4096,
-  maxTokensPerTask: 98_304,
+  maxTokensPerTask: 131_072,
   maxCostUsdPerTask: 5,
 });
 
@@ -19,9 +19,24 @@ export function buildBlindReconstructionRetryPrompt(context) {
   return `${buildBlindReconstructionPrompt(context)}\n\nThe previous independent candidate failed isolated behavioral validation. Re-derive the implementation from the same evidence; do not assume the previous output was correct. Re-check instruction order, operand widths, byte order, signedness, loop bounds, output capacity handling, and return/error semantics.`;
 }
 
+export function normalizeBlindCandidateSource(source) {
+  const trimmed = source.trim();
+  const fenced = /^```(?:c|cc|cpp)?\s*\n([\s\S]*?)\n```$/i.exec(trimmed);
+  return fenced ? `${fenced[1]}\n` : source;
+}
+
+export function buildBlindReconstructionRepairPrompt(context, source, diagnostics) {
+  return `${buildBlindReconstructionPrompt(context)}\n\nThe previous candidate did not compile. Repair it using the compiler diagnostics below. Return only standalone C source in the structured source field; do not use Markdown fences.\n\nCompiler diagnostics:\n${String(diagnostics).slice(0, 12_000)}\n\nPrevious candidate source:\n${String(source).slice(0, 20_000)}`;
+}
+
+export function isBlindCompilerFailure(details = '') {
+  return /candidate\.c:\d+:\d+:|(?:^|\s)error:/m.test(details) && !/Creating new namespace failed|prlimit failed|timed out|sandbox/i.test(details);
+}
+
 export function isRetryableBlindValidation(hiddenReport, details = '') {
-  if (hiddenReport?.buildPassed !== true) return false;
-  return /mismatch round=|candidate protocol failure|candidate worker did not exit cleanly/.test(`${hiddenReport?.error ?? ''}\n${details}`);
+  if (hiddenReport?.buildPassed === true) return /mismatch round=|candidate protocol failure|candidate worker did not exit cleanly/.test(`${hiddenReport?.error ?? ''}\n${details}`);
+  if (hiddenReport?.buildPassed === false) return isBlindCompilerFailure(details);
+  return false;
 }
 
 export function estimateBlindReconstructionReservedTokens(prompt = buildBlindReconstructionPrompt({})) {

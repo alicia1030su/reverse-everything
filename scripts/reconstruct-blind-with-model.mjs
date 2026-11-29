@@ -9,7 +9,7 @@ import { ModelProviderService } from '../packages/autopilot/dist/providers.js';
 import { ProgramQuery } from '../packages/program-ir/dist/query.js';
 import { assertProgramIr } from '../packages/program-ir/dist/program.js';
 import { serializeModelResponseEvidence } from './model-evidence.mjs';
-import { BLIND_RECONSTRUCTION_LIMITS, BLIND_RECONSTRUCTION_MAX_ATTEMPTS, BLIND_RECONSTRUCTION_SYSTEM_PROMPT, buildBlindReconstructionPrompt, buildBlindReconstructionRetryPrompt, estimateBlindReconstructionReservedTokens, isRetryableBlindValidation } from './blind-reconstruction-policy.mjs';
+import { BLIND_RECONSTRUCTION_LIMITS, BLIND_RECONSTRUCTION_MAX_ATTEMPTS, BLIND_RECONSTRUCTION_SYSTEM_PROMPT, buildBlindReconstructionPrompt, buildBlindReconstructionRepairPrompt, buildBlindReconstructionRetryPrompt, estimateBlindReconstructionReservedTokens, isBlindCompilerFailure, isRetryableBlindValidation, normalizeBlindCandidateSource } from './blind-reconstruction-policy.mjs';
 
 const args = process.argv.slice(2);
 const value = name => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
@@ -67,7 +67,7 @@ try {
     callees: detail.callees.map(item => item.name), data: detail.data, evidence: detail.evidence, limitations: result.programIr.limitations,
   };
   const initialPrompt = buildBlindReconstructionPrompt(context);
-  const retryPrompt = buildBlindReconstructionRetryPrompt(context);
+  let retryPrompt = buildBlindReconstructionRetryPrompt(context);
   const maxReservedTokens = Math.max(estimateBlindReconstructionReservedTokens(initialPrompt), estimateBlindReconstructionReservedTokens(retryPrompt));
   if (maxReservedTokens * BLIND_RECONSTRUCTION_MAX_ATTEMPTS > BLIND_RECONSTRUCTION_LIMITS.maxTokensPerTask) throw new Error('Blind reconstruction attempts exceed the configured task token budget');
   const schema = { type: 'object', properties: { source: { type: 'string', minLength: 1 }, notes: { type: 'array', items: { type: 'string' } } }, required: ['source', 'notes'], additionalProperties: false };
@@ -84,7 +84,8 @@ try {
     const completion = await service.complete({ role: 'code', taskId: stage, requiredCapabilities: ['structuredOutput'], maxTokens: BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest, system: BLIND_RECONSTRUCTION_SYSTEM_PROMPT, prompt, schema });
     if (!completion.parsed || typeof completion.parsed !== 'object' || typeof completion.parsed.source !== 'string') throw new Error('Model did not return C source');
     if (!completion.requestId || completion.finishReason !== 'stop' || completion.usageSource !== 'provider' || completion.refusal) throw new Error('Model response lacks complete provider evidence');
-    await writeFile(implementation, completion.parsed.source, 'utf8');
+    const candidateSource = normalizeBlindCandidateSource(completion.parsed.source);
+    await writeFile(implementation, candidateSource, 'utf8');
     report.implementationSha256 = await sha256(implementation);
     const promptSha256 = sha(prompt);
     await writeFile(path.join(outputDir, promptPath), prompt, 'utf8');
@@ -105,6 +106,7 @@ try {
     }
     const details = validation.error?.message || validation.stderr || validation.stdout || `exit ${validation.status}`;
     lastValidationError = new Error(`Blind validation failed: ${details}`);
+    if (hiddenReport?.buildPassed === false && isBlindCompilerFailure(details)) retryPrompt = buildBlindReconstructionRepairPrompt(context, candidateSource, details);
     const retryable = isRetryableBlindValidation(hiddenReport, details);
     if (!retryable || attempt === BLIND_RECONSTRUCTION_MAX_ATTEMPTS) throw lastValidationError;
     console.error(`Blind candidate attempt ${attempt} failed behavioral validation; retrying without hidden-test details`);
