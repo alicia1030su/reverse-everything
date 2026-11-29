@@ -8,7 +8,7 @@ import type { ToolRegistry } from './tools.js';
 
 const MAX_PROGRAM_IR_BYTES = 32 * 1024 * 1024;
 const MAX_QUERY_REPORT_BYTES = 8 * 1024 * 1024;
-const OPERATIONS = ['stats', 'function-context', 'search-functions', 'call-path', 'search-data', 'reachable-blocks', 'back-edges', 'instruction-pcode', 'hypotheses', 'evidence'] as const;
+const OPERATIONS = ['stats', 'function-context', 'search-functions', 'call-path', 'search-data', 'reachable-blocks', 'back-edges', 'instruction-pcode', 'dataflow', 'definitions', 'uses', 'summary', 'hypotheses', 'evidence'] as const;
 type Operation = typeof OPERATIONS[number];
 
 function objectSchema(properties: JsonObject, required: string[]): JsonObject {
@@ -69,6 +69,22 @@ function query(program: ProgramIr, operation: Operation, input: JsonObject): Jso
     case 'reachable-blocks': return { items: query.reachableBlocks(requiredString(input, 'functionId')) };
     case 'back-edges': return { items: query.backEdges() };
     case 'instruction-pcode': return { items: query.instructionPcode(requiredString(input, 'functionId'), limit) };
+    case 'dataflow': {
+      if (program.schemaVersion !== 2) throw new AutopilotError('dataflow 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      return { items: query.dataflow(requiredString(input, 'functionId')).slice(0, limit) };
+    }
+    case 'definitions': {
+      if (program.schemaVersion !== 2) throw new AutopilotError('definitions 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      return { items: query.definitions(requiredString(input, 'functionId'), requiredString(input, 'variable')).slice(0, limit) };
+    }
+    case 'uses': {
+      if (program.schemaVersion !== 2) throw new AutopilotError('uses 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      return { items: query.uses(requiredString(input, 'functionId'), requiredString(input, 'variable')).slice(0, limit) };
+    }
+    case 'summary': {
+      if (program.schemaVersion !== 2) throw new AutopilotError('summary 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      return { ...query.summary(requiredString(input, 'functionId')) };
+    }
     case 'hypotheses': return { items: program.hypotheses };
     case 'evidence': {
       const id = input.evidenceId;
@@ -82,11 +98,12 @@ function query(program: ProgramIr, operation: Operation, input: JsonObject): Jso
 export function registerProgramIrQueryTool(registry: ToolRegistry): void {
   const definition: ToolDefinition = {
     name: 'program-ir:query',
-    description: 'Query validated Program IR with evidence-preserving function, call graph, CFG, data, P-Code, hypothesis and evidence operations',
+    description: 'Query validated Program IR with evidence-preserving function, call graph, CFG, data, P-Code, schema v2 dataflow, summary, hypothesis and evidence operations',
     inputSchema: objectSchema({
       programIrPath: { type: 'string', minLength: 1, maxLength: 4096 },
       operation: { type: 'string', enum: [...OPERATIONS] },
       functionId: { type: 'string', minLength: 1, maxLength: 512 },
+      variable: { type: 'string', minLength: 1, maxLength: 512 },
       pattern: { type: 'string', minLength: 1, maxLength: 512 },
       from: { type: 'string', minLength: 1, maxLength: 512 },
       to: { type: 'string', minLength: 1, maxLength: 512 },

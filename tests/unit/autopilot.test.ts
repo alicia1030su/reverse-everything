@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Database, WorkflowEngine, type AdapterDefinition, type AdapterName } from '@reverse/workflow';
-import { ghidraMetadataToProgram, type GhidraProgramInput } from '@reverse/program-ir';
+import { ghidraMetadataToProgram, upgradeProgramIrToV2, type GhidraProgramInput } from '@reverse/program-ir';
 import {
   AutopilotEngine, ToolRegistry, createAutopilotPlan, createDefaultToolRegistry, createDeliveryPackage, createGoalContract, detectIntent,
   discoveryQuestions, mergeAnswers, nextUnansweredQuestion, parseModelIntent, runAllowlistedCommand, validateAutopilotPlan,
@@ -139,6 +139,22 @@ describe('autopilot planning and tools', () => {
     await expect(registry.invoke('program-ir:query', { programIrPath: 'program-ir.json', operation: 'search-functions', pattern: '[' }, context)).resolves.toMatchObject({ result: { items: [] } });
     await writeFile(path.join(work, 'invalid.json'), '{}');
     await expect(registry.invoke('program-ir:query', { programIrPath: 'invalid.json', operation: 'stats' }, context)).rejects.toThrow(/Program IR|schema|provenance/i);
+  });
+
+  it('exposes schema v2 dataflow and summaries through the Autopilot tool', async () => {
+    const dataDir = await tempDir(); const work = path.join(dataDir, 'work'); await mkdir(work, { recursive: true });
+    const metadata = JSON.parse(await readFile('tests/fixtures/program-ir/ghidra-metadata.json', 'utf8')) as GhidraProgramInput;
+    const base = ghidraMetadataToProgram(metadata, 'autopilot-v2-fixture');
+    const program = upgradeProgramIrToV2(base);
+    await writeFile(path.join(work, 'program-ir-v1.json'), JSON.stringify(base));
+    await writeFile(path.join(work, 'program-ir-v2.json'), JSON.stringify(program));
+    const registry = createDefaultToolRegistry();
+    const context = { permissions: ['read-task-artifacts'], budget: { timeoutMs: 30_000, maxDiskMB: 10 }, cwd: work, workspaceRoot: dataDir, taskId: 't', projectId: 'p' };
+    await expect(registry.invoke('program-ir:query', { programIrPath: 'program-ir-v1.json', operation: 'summary', functionId: 'sum_bytes' }, context)).rejects.toThrow(/Schema v2/);
+    const summary = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'summary', functionId: 'sum_bytes' }, context);
+    expect(summary).toMatchObject({ operation: 'summary', result: { writtenVariables: ['sum'], loopCount: 1, kindEvidence: 'INFERENCE' } });
+    const uses = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'uses', functionId: 'sum_bytes', variable: 'data' }, context);
+    expect(uses).toMatchObject({ operation: 'uses', result: { items: [{ variable: 'data', access: 'read' }] } });
   });
 
   it('accepts upstream partial Program IR and preserves its limitations', async () => {

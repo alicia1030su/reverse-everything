@@ -13,7 +13,8 @@ export function requireRef<T extends { id: string }>(items: T[], id: string, lab
 const evidenceKinds = new Set<EvidenceKind>(['EVIDENCE', 'INFERENCE', 'UNKNOWN', 'VERIFIED']);
 
 export function assertProgramIr(program: ProgramIr, options: { allowPartial?: boolean } = {}): void {
-  if (program.schemaVersion !== 1) throw new ProgramIrError('Unsupported Program IR schema');
+  if (program.schemaVersion !== 1 && program.schemaVersion !== 2) throw new ProgramIrError('Unsupported Program IR schema');
+  if (program.schemaVersion === 2 && (!Array.isArray(program.dataflow) || !Array.isArray(program.summaries))) throw new ProgramIrError('Schema v2 requires dataflow and summaries');
   const partial = options.allowPartial === true;
   if (!program.id) throw new ProgramIrError('Program id is required');
   if (!partial && !program.provenance) throw new ProgramIrError('Program provenance is required');
@@ -25,7 +26,7 @@ export function assertProgramIr(program: ProgramIr, options: { allowPartial?: bo
     if (provenance.commit !== undefined && !/^[a-f0-9]{40}$/i.test(provenance.commit)) throw new ProgramIrError('Program commit is invalid');
   }
   const ids = new Map<string, number>();
-  for (const collection of [program.functions, program.blocks, program.instructions, program.variables, program.calls, program.data, program.xrefs, program.evidence, program.hypotheses]) {
+  for (const collection of [program.functions, program.blocks, program.instructions, program.variables, program.calls, program.data, program.xrefs, program.evidence, program.hypotheses, ...(program.schemaVersion === 2 ? [program.dataflow!, program.summaries!] : [])]) {
     for (const item of collection) ids.set(item.id, (ids.get(item.id) ?? 0) + 1);
   }
   for (const [id, count] of ids) if (count !== 1) throw new ProgramIrError(`Duplicate IR id: ${id}`);
@@ -72,6 +73,22 @@ export function assertProgramIr(program: ProgramIr, options: { allowPartial?: bo
     }
     for (const id of instruction.evidenceIds) requireRef(program.evidence, id, 'instruction evidence');
   }
+  for (const edge of program.dataflow ?? []) {
+    const fn = requireRef(program.functions, edge.functionId, 'dataflow function');
+    const instruction = requireRef(program.instructions, edge.instructionId, 'dataflow instruction');
+    if (instruction.functionId !== fn.id) throw new ProgramIrError(`Dataflow edge ${edge.id} has inconsistent function ownership`);
+    if (!edge.variable || (edge.access !== 'read' && edge.access !== 'write')) throw new ProgramIrError(`Invalid dataflow edge: ${edge.id}`);
+    if (edge.kindEvidence !== 'INFERENCE') throw new ProgramIrError(`Dataflow edge ${edge.id} cannot be promoted to fact`);
+    for (const id of edge.evidenceIds) requireRef(program.evidence, id, 'dataflow evidence');
+  }
+  for (const summary of program.summaries ?? []) {
+    requireRef(program.functions, summary.functionId, 'summary function');
+    if (summary.kindEvidence !== 'INFERENCE') throw new ProgramIrError(`Function summary ${summary.id} cannot be promoted to fact`);
+    if (!Number.isSafeInteger(summary.loopCount) || summary.loopCount < 0) throw new ProgramIrError(`Invalid loop count for ${summary.id}`);
+    if (!Array.isArray(summary.limitations)) throw new ProgramIrError(`Summary ${summary.id} limitations must be an array`);
+    for (const id of summary.calleeIds) requireRef(program.functions, id, 'summary callee');
+    for (const id of summary.evidenceIds) requireRef(program.evidence, id, 'summary evidence');
+  }
   for (const call of program.calls) {
     const caller = requireRef(program.functions, call.callerId, 'caller');
     const callee = requireRef(program.functions, call.calleeId, 'callee');
@@ -109,6 +126,8 @@ export function programStats(program: ProgramIr): ProgramStats {
     xrefs: program.xrefs.length,
     hypotheses: program.hypotheses.length,
     decompiledFunctions: program.functions.filter(fn => fn.pseudocode !== undefined).length,
+    dataflowEdges: program.dataflow?.length ?? 0,
+    functionSummaries: program.summaries?.length ?? 0,
   };
 }
 

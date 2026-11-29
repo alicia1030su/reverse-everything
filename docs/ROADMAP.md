@@ -76,9 +76,22 @@
 - Schema 7、暂停/恢复/取消、租约续期、受限重规划、工具注册与独立规则验收。
 - 交付包包含教程、验收报告、manifest 与 SHA-256；真实远程模型保持 `BLOCKED / MISSING_API_KEY`。
 
-## v0.0.9：安全研究与多 Agent 协同
+## v0.0.9：安全研究与多 Agent 协同（已发布）
 
-- 更多专业角色共享结构化状态、多模型路由与预算。
+2026-11-29 正式发布；annotated Tag object `06064a1fccc1bae5107167e1feffe2cb7d9823f1` 解引用 Commit `1af4930fa655255bf9a3365cc87702355bab6f06`，正式发行 Run `46305340153`，15 个公开资产 digest 与 `SHA256SUMS.txt` 一致。
+
+- Program IR、函数/CFG/指令/P-Code/调用/数据/xref 查询与证据约束语义引擎。
+- GDB/MI 动态执行时间线、angr/Z3 符号执行、函数级 Binary Diff。
+- 真实模型八阶段证据链与三例源码隔离盲测；bubblewrap/prlimit 沙箱、持久候选 worker、编译器诊断修复与有界独立重试。
+- Web/REST/CLI/MCP/Skill 全入口同步，Schema 7 与核心发布硬门禁。
+
+## v0.0.10：深度语义逆向（开发中）
+
+- Program IR v2：保守数据流、def-use 查询、函数摘要与证据绑定。
+- 假设驱动实验闭环：动态、符号执行与 Binary Diff 统一编排。
+- 证据范围感知的长期记忆与跨任务知识检索。
+- 受控多智能体研究协作与独立 Reviewer。
+- 可机器验证的 macOS、签名、物理设备和客户端兼容矩阵。
 
 ## v0.1.0：完整工作流
 
