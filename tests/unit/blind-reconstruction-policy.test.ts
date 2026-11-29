@@ -13,7 +13,8 @@ describe('blind reconstruction model budget', () => {
   });
 
   it('allows large Program IR reconstructions enough time to complete', () => {
-    expect(BLIND_RECONSTRUCTION_LIMITS.timeoutMs).toBe(300_000);
+    expect(BLIND_RECONSTRUCTION_LIMITS.timeoutMs).toBe(600_000);
+    expect(BLIND_RECONSTRUCTION_LIMITS.retries).toBe(1);
   });
 
   it('caps serialized Program IR evidence at the documented prompt limit', () => {
