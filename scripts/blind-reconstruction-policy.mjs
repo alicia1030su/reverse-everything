@@ -1,7 +1,7 @@
 export const BLIND_RECONSTRUCTION_SYSTEM_PROMPT = 'You are a precise reverse-engineering reconstruction model. Use only supplied evidence and return structured JSON.';
 export const BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS = 120_000;
 export const BLIND_RECONSTRUCTION_LIMITS = Object.freeze({
-  timeoutMs: 120_000,
+  timeoutMs: 300_000,
   retries: 0,
   rateLimitPerMinute: 30,
   maxTokensPerRequest: 4096,

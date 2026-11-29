@@ -12,6 +12,10 @@ describe('blind reconstruction model budget', () => {
     expect(BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest).toBe(4096);
   });
 
+  it('allows large Program IR reconstructions enough time to complete', () => {
+    expect(BLIND_RECONSTRUCTION_LIMITS.timeoutMs).toBe(300_000);
+  });
+
   it('caps serialized Program IR evidence at the documented prompt limit', () => {
     const prompt = buildBlindReconstructionPrompt({ payload: 'x'.repeat(BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS * 2) });
     expect(prompt.length).toBeLessThanOrEqual(BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS + 400);
