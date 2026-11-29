@@ -1,0 +1,49 @@
+name: Diagnose V009 bubblewrap namespaces
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Install bubblewrap
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
+      - name: Collect namespace and process limits
+        shell: bash
+        run: |
+          set -u
+          echo "== identity =="
+          id
+          echo "== kernel =="
+          uname -a
+          echo "== user namespace sysctls =="
+          for f in /proc/sys/user/max_user_namespaces /proc/sys/kernel/unprivileged_userns_clone /proc/sys/kernel/apparmor_restrict_unprivileged_userns; do
+            if [ -r "$f" ]; then printf '%s=' "$f"; cat "$f"; else echo "$f=unavailable"; fi
+          done
+          echo "== process count for uid =="
+          ps -u "$(id -u)" -o pid= | wc -l
+          echo "== limits =="
+          ulimit -a
+          echo "== bwrap =="
+          bwrap --version
+          echo "== apparmor =="
+          if command -v aa-status >/dev/null 2>&1; then aa-status || true; else echo unavailable; fi
+      - name: Compare bwrap with and without nproc limits
+        shell: bash
+        run: |
+          set +e
+          run_case() {
+            name="$1"; shift
+            echo "== $name =="
+            "$@" --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp /bin/true
+            echo "exit=$?"
+          }
+          run_case plain bwrap
+          run_case nproc64 /usr/bin/prlimit --nproc=64
+          run_case nproc128 /usr/bin/prlimit --nproc=128
+          run_case nproc256 /usr/bin/prlimit --nproc=256
+          run_case nproc512 /usr/bin/prlimit --nproc=512
+          run_case nproc1024 /usr/bin/prlimit --nproc=1024
+          exit 0
