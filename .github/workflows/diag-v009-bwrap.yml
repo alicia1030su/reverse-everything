@@ -37,13 +37,13 @@ jobs:
           run_case() {
             name="$1"; shift
             echo "== $name =="
-            "$@" --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp /bin/true
+            "$@" --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp /usr/bin/true
             echo "exit=$?"
           }
           run_case plain bwrap
-          run_case nproc64 /usr/bin/prlimit --nproc=64
-          run_case nproc128 /usr/bin/prlimit --nproc=128
-          run_case nproc256 /usr/bin/prlimit --nproc=256
-          run_case nproc512 /usr/bin/prlimit --nproc=512
-          run_case nproc1024 /usr/bin/prlimit --nproc=1024
+          run_case nproc64 /usr/bin/prlimit --nproc=64 bwrap
+          run_case nproc128 /usr/bin/prlimit --nproc=128 bwrap
+          run_case nproc256 /usr/bin/prlimit --nproc=256 bwrap
+          run_case nproc512 /usr/bin/prlimit --nproc=512 bwrap
+          run_case nproc1024 /usr/bin/prlimit --nproc=1024 bwrap
           exit 0
