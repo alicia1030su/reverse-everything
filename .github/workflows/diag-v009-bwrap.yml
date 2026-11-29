@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
       - name: Install bubblewrap
         run: sudo apt-get update -qq && sudo apt-get install -y -qq bubblewrap
       - name: Collect namespace and process limits
@@ -41,9 +42,26 @@ jobs:
             echo "exit=$?"
           }
           run_case plain bwrap
+          run_case nproc32 /usr/bin/prlimit --nproc=32 bwrap
           run_case nproc64 /usr/bin/prlimit --nproc=64 bwrap
           run_case nproc128 /usr/bin/prlimit --nproc=128 bwrap
           run_case nproc256 /usr/bin/prlimit --nproc=256 bwrap
           run_case nproc512 /usr/bin/prlimit --nproc=512 bwrap
           run_case nproc1024 /usr/bin/prlimit --nproc=1024 bwrap
+          exit 0
+      - name: Run current blind validator with a minimal candidate
+        shell: bash
+        run: |
+          set +e
+          cat > /tmp/v009-candidate.c <<'EOF'
+          int re_run(const unsigned char *input, unsigned long length, unsigned char *output, unsigned long capacity) {
+            (void)input; (void)length; (void)output; (void)capacity;
+            return 0;
+          }
+          EOF
+          node scripts/validate-blind-implementation.mjs --case alpha --implementation /tmp/v009-candidate.c --confirm-isolated --output /tmp/v009-hidden-tests.json
+          status=$?
+          echo "validator_exit=$status"
+          echo "== hidden-tests report =="
+          cat /tmp/v009-hidden-tests.json || true
           exit 0
