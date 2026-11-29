@@ -9,6 +9,7 @@ import { ModelProviderService } from '../packages/autopilot/dist/providers.js';
 import { ProgramQuery } from '../packages/program-ir/dist/query.js';
 import { assertProgramIr } from '../packages/program-ir/dist/program.js';
 import { serializeModelResponseEvidence } from './model-evidence.mjs';
+import { BLIND_RECONSTRUCTION_LIMITS, BLIND_RECONSTRUCTION_SYSTEM_PROMPT, buildBlindReconstructionPrompt, estimateBlindReconstructionReservedTokens } from './blind-reconstruction-policy.mjs';
 
 const args = process.argv.slice(2);
 const value = name => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
@@ -65,14 +66,15 @@ try {
     instructions: detail.blocks.flatMap(block => block.instructionIds).map(id => result.programIr.instructions.find(item => item.id === id)).filter(Boolean).map(item => ({ address: item.address, mnemonic: item.mnemonic, bytes: item.bytes ?? null, pcode: item.pcode ?? [] })),
     callees: detail.callees.map(item => item.name), data: detail.data, evidence: detail.evidence, limitations: result.programIr.limitations,
   };
-  const prompt = `Reconstruct the authorized blind ELF shared library from the supplied Ghidra Program IR. Return a standalone C source file exporting int re_run(const unsigned char *input, size_t length, unsigned char *output, size_t capacity). Preserve observed behavior and error returns. Do not use external libraries. Source code was not provided.\n\nProgram IR:\n${JSON.stringify(context, null, 2).slice(0, 120000)}`;
+  const prompt = buildBlindReconstructionPrompt(context);
+  if (estimateBlindReconstructionReservedTokens(prompt) > BLIND_RECONSTRUCTION_LIMITS.maxTokensPerTask) throw new Error('Blind reconstruction prompt exceeds the configured task token budget');
   const schema = { type: 'object', properties: { source: { type: 'string', minLength: 1 }, notes: { type: 'array', items: { type: 'string' } } }, required: ['source', 'notes'], additionalProperties: false };
   const secrets = new Map([['validation-key', apiKey]]);
   const service = new ModelProviderService({
     secretStore: { get: async ref => secrets.get(ref) ?? null, set: async (ref, value) => { secrets.set(ref, value); }, delete: async ref => { secrets.delete(ref); }, has: async ref => secrets.has(ref) },
-    providers: [{ id: 'blind-reconstruction', name: 'Blind reconstruction provider', kind: 'openai-compatible', baseUrl, model, apiKeyRef: 'validation-key', enabled: true, priority: 1, roles: ['code'], capabilities: { chat: true, stream: false, tools: false, structuredOutput: true, vision: false }, limits: { timeoutMs: 120000, retries: 0, rateLimitPerMinute: 30, maxTokensPerRequest: 4096, maxTokensPerTask: 4096, maxCostUsdPerTask: 5 }, createdAt: startedAt, updatedAt: startedAt }],
+    providers: [{ id: 'blind-reconstruction', name: 'Blind reconstruction provider', kind: 'openai-compatible', baseUrl, model, apiKeyRef: 'validation-key', enabled: true, priority: 1, roles: ['code'], capabilities: { chat: true, stream: false, tools: false, structuredOutput: true, vision: false }, limits: { ...BLIND_RECONSTRUCTION_LIMITS }, createdAt: startedAt, updatedAt: startedAt }],
   });
-  const completion = await service.complete({ role: 'code', taskId: stage, requiredCapabilities: ['structuredOutput'], maxTokens: 4096, system: 'You are a precise reverse-engineering reconstruction model. Use only supplied evidence and return structured JSON.', prompt, schema });
+  const completion = await service.complete({ role: 'code', taskId: stage, requiredCapabilities: ['structuredOutput'], maxTokens: BLIND_RECONSTRUCTION_LIMITS.maxTokensPerRequest, system: BLIND_RECONSTRUCTION_SYSTEM_PROMPT, prompt, schema });
   if (!completion.parsed || typeof completion.parsed !== 'object' || typeof completion.parsed.source !== 'string') throw new Error('Model did not return C source');
   if (!completion.requestId || completion.finishReason !== 'stop' || completion.usageSource !== 'provider' || completion.refusal) throw new Error('Model response lacks complete provider evidence');
   const implementation = path.join(outputDir, 'candidate.c'); await writeFile(implementation, completion.parsed.source, 'utf8');
