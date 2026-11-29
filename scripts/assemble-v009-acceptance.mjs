@@ -11,10 +11,11 @@ const commit = value('--commit');
 const output = path.resolve(value('--output') ?? path.join(evidenceDir, 'V009-CORE-ACCEPTANCE.json'));
 const modelReportPath = value('--model-report') ?? 'model/real-model-report.json';
 const dynamicReportPath = value('--dynamic-report') ?? 'dynamic/trace.json';
-const symbolicReportPath = value('--symbolic-report') ?? 'symbolic/solver.json';
+const symbolicReportPath = value('--symbolic-report') ?? 'symbolic/evidence.json';
 const binaryDiffReportPath = value('--binary-diff-report') ?? 'binary-diff/binary-diff-report.json';
 const gameReportPath = value('--game-report') ?? 'game/original-client.json';
 if (!/^[0-9a-f]{40}$/i.test(commit ?? '')) throw new Error('--commit must be a full 40-hex SHA');
+if (symbolicReportPath !== 'symbolic/evidence.json') throw new Error('--symbolic-report must be symbolic/evidence.json');
 
 const sha = data => createHash('sha256').update(data).digest('hex');
 async function readJson(relative) { return JSON.parse(await readFile(path.join(evidenceDir, relative), 'utf8')); }
@@ -43,7 +44,7 @@ function kindFor(relative) {
   if (/^blind-[^/]+\/hidden-tests\.json$/.test(relative)) return 'hidden-tests';
   if (/^blind-[^/]+\/candidate\.so$/.test(relative)) return 'executable';
   if (relative.startsWith('dynamic/') && relative.endsWith('.json')) return 'dynamic-trace';
-  if (relative.startsWith('symbolic/') && relative.endsWith('.json')) return 'symbolic-result';
+  if (relative === 'symbolic/evidence.json') return 'symbolic-result';
   if (relative === binaryDiffReportPath) return 'binary-diff';
   if (relative === gameReportPath) return 'game-compat';
   return null;

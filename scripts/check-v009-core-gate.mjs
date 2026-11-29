@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertFinalDeliveryPassed } from './model-evidence.mjs';
+import { PROVENANCE_SCHEMA_VERSION } from './release-provenance.mjs';
 
 export const V009_MODEL_STAGES = Object.freeze([
   'program-analysis', 'function-understanding', 'research-plan', 'tool-selection',
@@ -33,13 +34,19 @@ export function validateV009CoreGate(report) {
   for (const item of evidenceManifest) {
     if (!item || !safeRelative(item.path) || !isSha(item.sha256) || !evidenceKinds.has(item.kind)) errors.push('Invalid evidence manifest entry');
     else if (manifest.has(item.path)) errors.push(`Duplicate evidence manifest path: ${item.path}`);
-    else manifest.set(item.path, item);
+    else {
+      if (item.kind === 'symbolic-result' && item.path !== 'symbolic/evidence.json') errors.push(`Symbolic result evidence must use canonical path symbolic/evidence.json: ${item.path}`);
+      manifest.set(item.path, item);
+    }
   }
-  const requireEvidence = (value, label, expectedSha) => {
+  const requireEvidence = (value, label, expectedSha, expectedKind) => {
     if (!safeRelative(value)) { errors.push(`${label} has an unsafe or missing evidence path`); return; }
     const item = manifest.get(value);
     if (!item) errors.push(`${label} evidence is not in the manifest: ${value}`);
-    else if (expectedSha !== undefined && item.sha256.toLowerCase() !== String(expectedSha).toLowerCase()) errors.push(`${label} evidence digest mismatch: ${value}`);
+    else {
+      if (expectedKind !== undefined && item.kind !== expectedKind) errors.push(`${label} evidence kind mismatch: expected ${expectedKind}, got ${item.kind}`);
+      if (expectedSha !== undefined && item.sha256.toLowerCase() !== String(expectedSha).toLowerCase()) errors.push(`${label} evidence digest mismatch: ${value}`);
+    }
   };
 
   const model = report.realModel ?? {};
@@ -85,10 +92,18 @@ export function validateV009CoreGate(report) {
     requireEvidence(test.hiddenTestsPath, `Blind test ${test.id ?? 'unknown'} hidden tests`);
   }
 
-  for (const capability of ['dynamicAnalysis', 'symbolicExecution', 'binaryDiff']) {
+  const capabilityKinds = { dynamicAnalysis: 'dynamic-trace', symbolicExecution: 'symbolic-result', binaryDiff: 'binary-diff' };
+  for (const [capability, expectedKind] of Object.entries(capabilityKinds)) {
     const evidence = report.capabilities?.[capability];
     if (evidence?.status !== 'PASSED' || !Array.isArray(evidence.evidence) || evidence.evidence.length === 0) errors.push(`${capability} requires real executed evidence`);
-    else for (const item of evidence.evidence) requireEvidence(typeof item === 'string' ? item : item?.path, capability, typeof item === 'object' ? item?.sha256 : undefined);
+    else {
+      if (capability === 'symbolicExecution') {
+        const paths = evidence.evidence.map(item => typeof item === 'string' ? item : item?.path);
+        if (paths.length !== 1 || paths[0] !== 'symbolic/evidence.json') errors.push('symbolicExecution evidence must use canonical path symbolic/evidence.json');
+        else if (manifest.get('symbolic/evidence.json')?.kind !== 'symbolic-result') errors.push('symbolic/evidence.json must have evidence kind symbolic-result');
+      }
+      for (const item of evidence.evidence) requireEvidence(typeof item === 'string' ? item : item?.path, capability, typeof item === 'object' ? item?.sha256 : undefined, expectedKind);
+    }
   }
   const game = report.gameOriginalClient;
   if (game?.status !== 'PASSED' || !Array.isArray(game.cases) || game.cases.length < 1 || game.cases.some(item => item.originalClient !== true || item.passed !== true)) errors.push('Original-client game compatibility evidence is required');
@@ -172,7 +187,11 @@ function validateEvidenceContent(report, item, data, errors) {
   } else if (item.kind === 'acceptance') {
     const value = parseJsonEvidence(data, label, errors);
     if (!value) return;
-    if (value.status !== 'PASSED' || value.commit !== report.commit) errors.push(`${label} is not a passing acceptance for the frozen commit`);
+    if (value.schemaVersion !== PROVENANCE_SCHEMA_VERSION) errors.push(`${label} uses unsupported provenance schemaVersion`);
+    if (value.accepted !== true) errors.push(`${label} is not accepted`);
+    if (value.commit !== report.commit) errors.push(`${label} does not match the frozen commit`);
+    if (value.version !== '0.0.9') errors.push(`${label} does not match v0.0.9`);
+    if (!Array.isArray(value.checks) || value.checks.length === 0) errors.push(`${label} checks must be a non-empty array`);
   }
 }
 

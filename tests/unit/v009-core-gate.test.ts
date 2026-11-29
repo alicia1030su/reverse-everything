@@ -25,7 +25,7 @@ function buildFixture() {
     add(binaryPath, 'blind-binary', binary); add(implementationPath, 'blind-implementation', implementation); add(candidateExecutablePath, 'executable', executable); add(hiddenTestsPath, 'hidden-tests', hidden);
     return { id: `blind-${id}`, sourceExposedToAgent: false, independentAnswerSeparated: true, binarySha256: hash(binary), buildPassed: true, hiddenTestsPassed: true, behaviorEquivalent: true, hiddenTestCount: 5, implementationSha256: hash(implementation), candidateExecutableSha256: hash(executable), binaryPath, implementationPath, candidateExecutablePath, hiddenTestsPath };
   });
-  const dynamicPath = 'dynamic/trace.json'; const symbolicPath = 'symbolic/solver.json'; const diffPath = 'diff/report.json'; const gamePath = 'game/original-client.json';
+  const dynamicPath = 'dynamic/trace.json'; const symbolicPath = 'symbolic/evidence.json'; const diffPath = 'diff/report.json'; const gamePath = 'game/original-client.json';
   add(dynamicPath, 'dynamic-trace', JSON.stringify({ status: 'PASSED', events: [{ type: 'syscall', name: 'openat' }], staticLinks: ['fn:0x1000'] }));
   add(symbolicPath, 'symbolic-result', JSON.stringify({ status: 'PASSED', solver: 'z3', pathsExplored: 2, results: [{ path: '0x1000->0x1010', satisfiable: true }] }));
   add(diffPath, 'binary-diff', JSON.stringify({ status: 'PASSED', comparedBinaries: 2, before: { inputSha256: '1'.repeat(64) }, after: { inputSha256: '2'.repeat(64) }, matchedFunctions: 2, summary: { matchedFunctions: 2 }, matches: [{ beforeId: 'fn:before', afterId: 'fn:after', beforeEvidenceIds: ['ev:before'], afterEvidenceIds: ['ev:after'] }, { beforeId: 'fn:before2', afterId: 'fn:after2', beforeEvidenceIds: ['ev:before2'], afterEvidenceIds: ['ev:after2'] }] }));
@@ -34,7 +34,7 @@ function buildFixture() {
   for (const file of executablePaths) add(file, 'executable', Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00]));
   const releaseManifest = JSON.stringify({ version: '0.0.9', commit, assets: [{ name: 'artifact.bin', size: 1, sha256: hash('x') }] });
   const checksums = `${hash('artifact.bin')}  artifact.bin\n`;
-  const buildInfo = JSON.stringify({ version: '0.0.9', commit }); const acceptance = JSON.stringify({ version: '0.0.9', commit, status: 'PASSED' });
+  const buildInfo = JSON.stringify({ version: '0.0.9', commit }); const acceptance = JSON.stringify({ schemaVersion: 1, accepted: true, commit, version: '0.0.9', runId: 'fixture', checks: [{ name: 'fixture', passed: true }] });
   add('RELEASE-MANIFEST.json', 'release-manifest', releaseManifest); add('SHA256SUMS.txt', 'release-checksums', checksums); add('BUILD-INFO.json', 'build-info', buildInfo); add('ACCEPTANCE.json', 'acceptance', acceptance);
   const evidenceManifest = [...contents].map(([file, item]) => ({ path: file, sha256: hash(item.data), kind: item.kind }));
   const report = {
@@ -64,6 +64,23 @@ async function materialize(report: ReturnType<typeof validReport>, contents = bu
   return dir;
 }
 
+async function expectInvalidAcceptance(
+  mutate: (acceptance: Record<string, unknown>) => void,
+  expectedError: string,
+) {
+  const fixture = buildFixture();
+  const item = fixture.report.evidenceManifest.find(entry => entry.path === 'ACCEPTANCE.json')!;
+  const acceptance = JSON.parse(String(fixture.contents.get(item.path)!.data)) as Record<string, unknown>;
+  mutate(acceptance);
+  const changed = Buffer.from(JSON.stringify(acceptance));
+  fixture.contents.set(item.path, { data: changed, kind: 'acceptance' });
+  item.sha256 = hash(changed);
+  fixture.report.releaseProvenance.acceptanceSha256 = hash(changed);
+  const dir = await materialize(fixture.report, fixture.contents);
+  try { expect((await verifyV009CoreGateEvidence(fixture.report, dir)).join(' ')).toContain(expectedError); }
+  finally { await rm(dir, { recursive: true, force: true }); }
+}
+
 describe('v0.0.9 core release gate', () => {
   it('accepts complete evidence only when every artifact exists and matches its digest', async () => {
     const report = validReport();
@@ -71,6 +88,16 @@ describe('v0.0.9 core release gate', () => {
     const dir = await materialize(report);
     try { expect(await verifyV009CoreGateEvidence(report, dir)).toEqual([]); }
     finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it.each([
+    { name: 'accepted=false', mutate: (acceptance: Record<string, unknown>) => { acceptance.accepted = false; }, expectedError: 'is not accepted' },
+    { name: 'commit mismatch', mutate: (acceptance: Record<string, unknown>) => { acceptance.commit = 'c'.repeat(40); }, expectedError: 'does not match the frozen commit' },
+    { name: 'version mismatch', mutate: (acceptance: Record<string, unknown>) => { acceptance.version = '0.0.8'; }, expectedError: 'does not match v0.0.9' },
+    { name: 'schemaVersion mismatch', mutate: (acceptance: Record<string, unknown>) => { acceptance.schemaVersion = 2; }, expectedError: 'unsupported provenance schemaVersion' },
+    { name: 'empty checks', mutate: (acceptance: Record<string, unknown>) => { acceptance.checks = []; }, expectedError: 'checks must be a non-empty array' },
+  ])('rejects canonical acceptance provenance with $name', async ({ mutate, expectedError }) => {
+    await expectInvalidAcceptance(mutate, expectedError);
   });
 
   it('blocks self-attested evidence without files and detects tampered artifacts', async () => {
@@ -140,6 +167,22 @@ describe('v0.0.9 core release gate', () => {
     expect(validateV009CoreGate(report).join(' ')).toContain('dynamicAnalysis');
     const game = validReport(); game.gameOriginalClient.cases[0]!.originalClient = false;
     expect(validateV009CoreGate(game).join(' ')).toContain('Original-client');
+  });
+
+  it('rejects cross-kind capability evidence', () => {
+    const dynamic = validReport(); dynamic.capabilities.dynamicAnalysis.evidence = ['symbolic/evidence.json'];
+    expect(validateV009CoreGate(dynamic).join(' ')).toContain('dynamicAnalysis evidence kind mismatch: expected dynamic-trace, got symbolic-result');
+    const binary = validReport(); binary.capabilities.binaryDiff.evidence = ['dynamic/trace.json'];
+    expect(validateV009CoreGate(binary).join(' ')).toContain('binaryDiff evidence kind mismatch: expected binary-diff, got dynamic-trace');
+  });
+
+  it('binds symbolic execution to the canonical evidence path and kind', () => {
+    const renamed = validReport(); renamed.capabilities.symbolicExecution.evidence = ['symbolic/result.json'];
+    expect(validateV009CoreGate(renamed).join(' ')).toContain('canonical path symbolic/evidence.json');
+    const wrongKind = validReport(); wrongKind.evidenceManifest.find(item => item.path === 'symbolic/evidence.json')!.kind = 'dynamic-trace';
+    expect(validateV009CoreGate(wrongKind).join(' ')).toContain('must have evidence kind symbolic-result');
+    const extraResult = validReport(); extraResult.evidenceManifest.push({ path: 'symbolic/result.json', sha256: '1'.repeat(64), kind: 'symbolic-result' });
+    expect(validateV009CoreGate(extraResult).join(' ')).toContain('Symbolic result evidence must use canonical path');
   });
 
   it('rejects diff evidence without two distinct binaries and bound function evidence', async () => {

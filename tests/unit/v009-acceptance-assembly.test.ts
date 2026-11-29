@@ -36,14 +36,20 @@ describe('v0.0.9 acceptance assembly', () => {
       }
       await put(root, 'dynamic/evidence.json', JSON.stringify({ status: 'PASSED', events: [{ type: 'breakpoint' }], staticLinks: ['main'] }));
       await put(root, 'symbolic/evidence.json', JSON.stringify({ status: 'PASSED', solver: { name: 'Z3' }, pathsExplored: 1, results: [{ satisfiable: true }] }));
+      await put(root, 'symbolic/result.json', JSON.stringify({ status: 'PASSED', note: 'not gate evidence' }));
       await put(root, 'binary-diff/binary-diff-report.json', JSON.stringify({ status: 'PASSED', comparedBinaries: 2, matchedFunctions: 1, before: { inputSha256: '1'.repeat(64) }, after: { inputSha256: '2'.repeat(64) }, summary: { matchedFunctions: 1 }, matches: [{ beforeId: 'a', afterId: 'b', beforeEvidenceIds: ['e1'], afterEvidenceIds: ['e2'] }] }));
       await put(root, 'game/original-client.json', JSON.stringify({ cases: [{ name: 'fixture', originalClient: true, passed: true, evidencePath: 'game/original-client.json' }] }));
       const manifest = JSON.stringify({ version: '0.0.9', commit, assets: [{ name: 'asset.bin', size: 1, sha256: hash('x') }] });
-      const checksums = `${hash('asset.bin')}  asset.bin\n`; const build = JSON.stringify({ version: '0.0.9', commit }); const acceptance = JSON.stringify({ version: '0.0.9', commit, status: 'PASSED' });
+      const checksums = `${hash('asset.bin')}  asset.bin\n`; const build = JSON.stringify({ version: '0.0.9', commit }); const acceptance = JSON.stringify({ schemaVersion: 1, accepted: true, commit, version: '0.0.9', runId: 'fixture', checks: [{ name: 'fixture', passed: true }] });
       await put(root, 'RELEASE-MANIFEST.json', manifest); await put(root, 'SHA256SUMS.txt', checksums); await put(root, 'BUILD-INFO.json', build); await put(root, 'ACCEPTANCE.json', acceptance);
       execFileSync(process.execPath, ['scripts/assemble-v009-acceptance.mjs', '--evidence-dir', root, '--commit', commit, '--dynamic-report', 'dynamic/evidence.json', '--symbolic-report', 'symbolic/evidence.json'], { stdio: 'pipe' });
       const report = JSON.parse(await readFile(path.join(root, 'V009-CORE-ACCEPTANCE.json'), 'utf8'));
       expect(report.status).toBe('PASSED'); expect(report.blindTests).toHaveLength(3); expect(report.generatedExecutables).toHaveLength(3); expect(report.metrics.behaviorEquivalentTests).toBe(240);
+      expect(report.evidenceManifest.filter(item => item.kind === 'symbolic-result').map(item => item.path)).toEqual(['symbolic/evidence.json']);
+      expect(report.capabilities.symbolicExecution.evidence).toEqual(['symbolic/evidence.json']);
+      await rm(path.join(root, 'symbolic/evidence.json'));
+      expect(() => execFileSync(process.execPath, ['scripts/assemble-v009-acceptance.mjs', '--evidence-dir', root, '--commit', commit, '--dynamic-report', 'dynamic/evidence.json', '--symbolic-report', 'symbolic/evidence.json'], { stdio: 'pipe' })).toThrow(/symbolicExecution evidence is not in the manifest/);
+      await put(root, 'symbolic/evidence.json', JSON.stringify({ status: 'PASSED', solver: { name: 'Z3' }, pathsExplored: 1, results: [{ satisfiable: true }] }));
       await put(root, 'blind-alpha/candidate.c', 'int re_run(void){return 1;}');
       expect(() => execFileSync(process.execPath, ['scripts/assemble-v009-acceptance.mjs', '--evidence-dir', root, '--commit', commit, '--dynamic-report', 'dynamic/evidence.json', '--symbolic-report', 'symbolic/evidence.json'], { stdio: 'pipe' })).toThrow(/not bound to candidate\.c/);
     } finally { await rm(root, { recursive: true, force: true }); }
