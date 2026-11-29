@@ -1,4 +1,4 @@
-export const BLIND_RECONSTRUCTION_SYSTEM_PROMPT = 'You are a precise reverse-engineering reconstruction model. Use only supplied evidence. In notes, derive the algorithm at instruction level, including register and stack effects, loops, byte order, signedness, capacity handling, and edge cases. Then return standalone C source in the structured source field.';
+export const BLIND_RECONSTRUCTION_SYSTEM_PROMPT = 'You are a precise reverse-engineering reconstruction model. Use only supplied evidence. In notes, derive the algorithm at instruction level, including register and stack effects, initialization, loops, zero-iteration finalization, byte order, signedness, capacity handling, and edge cases. Never assume a zero-length input produces zero output; trace the evidenced initialization and finalization path. Then return standalone C source in the structured source field.';
 export const BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS = 120_000;
 export const BLIND_RECONSTRUCTION_MAX_ATTEMPTS = 4;
 export const BLIND_RECONSTRUCTION_LIMITS = Object.freeze({
@@ -11,12 +11,12 @@ export const BLIND_RECONSTRUCTION_LIMITS = Object.freeze({
 });
 
 export function buildBlindReconstructionPrompt(context) {
-  const evidence = JSON.stringify(context, null, 2).slice(0, BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS);
-  return `Reconstruct the authorized blind ELF shared library from the supplied Ghidra Program IR. First use notes to document the instruction-level derivation, register and stack effects, loop invariants, byte order, signedness, capacity handling, and edge cases. Then return a standalone C source file exporting int re_run(const unsigned char *input, size_t length, unsigned char *output, size_t capacity). Preserve observed behavior and error returns. Do not use external libraries. Do not use Markdown fences. Source code was not provided.\n\nProgram IR:\n${evidence}`;
+  const prefix = `Reconstruct the authorized blind ELF shared library from the supplied Ghidra Program IR. First use notes to document the instruction-level derivation, register and stack effects, initialization, loop invariants, zero-iteration finalization, byte order, signedness, capacity handling, and edge cases. Explicitly trace what happens when the loop body executes zero times; do not assume the output is empty unless the evidence requires it. Then return a standalone C source file exporting int re_run(const unsigned char *input, size_t length, unsigned char *output, size_t capacity). Preserve observed behavior and error returns. Do not use external libraries. Do not use Markdown fences. Source code was not provided.\n\nProgram IR:\n`;
+  return `${prefix}${JSON.stringify(context, null, 2)}`.slice(0, BLIND_RECONSTRUCTION_PROMPT_MAX_CHARS);
 }
 
 export function buildBlindReconstructionRetryPrompt(context) {
-  return `${buildBlindReconstructionPrompt(context)}\n\nThe previous independent candidate failed isolated behavioral validation. Re-derive the implementation from the same evidence; do not assume the previous output was correct. Re-check instruction order, operand widths, byte order, signedness, loop bounds, output capacity handling, and return/error semantics.`;
+  return `${buildBlindReconstructionPrompt(context)}\n\nThe previous independent candidate failed isolated behavioral validation. Re-derive the implementation from the same evidence; do not assume the previous output was correct. Re-check instruction order, operand widths, initialization, zero-iteration finalization, byte order, signedness, loop bounds, output capacity handling, and return/error semantics.`;
 }
 
 export function normalizeBlindCandidateSource(source) {
