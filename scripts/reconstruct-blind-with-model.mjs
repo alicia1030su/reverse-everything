@@ -62,7 +62,8 @@ try {
   const query = new ProgramQuery(result.programIr); const fn = query.function('re_run'); const detail = query.context(fn.id);
   const context = {
     binarySha256: report.binarySha256, format: result.programIr.format, architecture: result.programIr.architecture,
-    function: { name: fn.name, entry: fn.entry, signature: fn.signature ?? null, callingConvention: fn.callingConvention ?? null, returnType: fn.returnType ?? null },
+    function: { name: fn.name, entry: fn.entry, signature: fn.signature ?? null, callingConvention: fn.callingConvention ?? null, returnType: fn.returnType ?? null, pseudocode: fn.pseudocode ?? null },
+    variables: detail.variables,
     instructions: detail.blocks.flatMap(block => block.instructionIds).map(id => result.programIr.instructions.find(item => item.id === id)).filter(Boolean).map(item => ({ address: item.address, mnemonic: item.mnemonic, bytes: item.bytes ?? null, pcode: item.pcode ?? [] })),
     callees: detail.callees.map(item => item.name), data: detail.data, evidence: detail.evidence, limitations: result.programIr.limitations,
   };
