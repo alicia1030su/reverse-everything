@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { runWithNamespaceRetry } from './namespace-retry.mjs';
 
 const args = process.argv.slice(2);
 const value = name => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
@@ -26,7 +27,7 @@ const report = {
   binaryPath: path.relative(root, binary).split(path.sep).join('/'), binarySha256: null,
   implementationPath: path.relative(root, path.resolve(implementation)).split(path.sep).join('/'), implementationSha256: null,
   hiddenTestsPath: path.basename(output), buildPassed: false, hiddenTestsPassed: false, behaviorEquivalent: false,
-  hiddenTestCount: 80, testCount: 0, passed: false, mismatchCount: 0, candidateExecutablePath: 'candidate.so', candidateExecutableSha256: null, durationMs: null, peakMemoryMB: null, error: null,
+  hiddenTestCount: 80, testCount: 0, passed: false, mismatchCount: 0, candidateExecutablePath: 'candidate.so', candidateExecutableSha256: null, namespaceRetries: 0, durationMs: null, peakMemoryMB: null, error: null,
 };
 
 async function sha256(file) {
@@ -35,10 +36,24 @@ async function sha256(file) {
   return hash.digest('hex');
 }
 
-function run(command, commandArgs, options = {}) {
-  const result = spawnSync(command, commandArgs, { encoding: 'utf8', shell: false, windowsHide: true, timeout: 120_000, maxBuffer: 1_000_000, env: safeEnv, ...options });
+function spawn(command, commandArgs, options = {}) {
+  return spawnSync(command, commandArgs, { encoding: 'utf8', shell: false, windowsHide: true, timeout: 120_000, maxBuffer: 1_000_000, env: safeEnv, ...options });
+}
+
+function assertSuccess(command, result) {
   if (result.error || result.status !== 0) throw new Error(`${command} failed: ${result.error?.message || result.stderr || result.stdout || `exit ${result.status}`}`);
   return result;
+}
+
+function run(command, commandArgs, options = {}) {
+  return assertSuccess(command, spawn(command, commandArgs, options));
+}
+
+async function runIsolated(command, commandArgs, options = {}) {
+  const result = await runWithNamespaceRetry(() => spawn(command, commandArgs, options), {
+    onRetry: ({ retry }) => { report.namespaceRetries += 1; console.error(`Blind sandbox namespace temporarily unavailable; retry ${retry}`); },
+  });
+  return assertSuccess(command, result);
 }
 
 let work;
@@ -60,7 +75,7 @@ try {
   await copyFile(path.resolve(implementation), candidateSource);
   const sandboxCheck = spawnSync('bwrap', ['--version'], { encoding: 'utf8', shell: false, windowsHide: true, timeout: 10_000, env: safeEnv });
   if (sandboxCheck.error || sandboxCheck.status !== 0) throw new Error('bubblewrap (bwrap) is required for isolated blind candidate compilation and execution');
-  run('/usr/bin/prlimit', ['--as=1073741824', '--cpu=30', '--nproc=64', '--fsize=67108864', '--nofile=128', 'bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv', '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--bind', buildDir, '/work', '--chdir', '/work', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp', '/usr/bin/cc', '-shared', '-fPIC', '-O2', '-Wl,--build-id=none', 'candidate.c', '-o', 'candidate.so']);
+  await runIsolated('/usr/bin/prlimit', ['--as=1073741824', '--cpu=30', '--nproc=64', '--fsize=67108864', '--nofile=128', 'bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv', '--ro-bind', '/usr', '/usr', '--ro-bind', '/lib', '/lib', '--ro-bind', '/lib64', '/lib64', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--bind', buildDir, '/work', '--chdir', '/work', '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp', '/usr/bin/cc', '-shared', '-fPIC', '-O2', '-Wl,--build-id=none', 'candidate.c', '-o', 'candidate.so']);
   await copyFile(candidate, path.join(path.dirname(output), 'candidate.so'));
   report.candidateExecutableSha256 = await sha256(path.join(path.dirname(output), 'candidate.so'));
   report.buildPassed = true;
@@ -69,7 +84,7 @@ try {
   const quote = value => `'${String(value).replace(/'/g, `'\\''`)}'`;
   const wrapper = path.join(work, 'sandbox-worker.sh');
   await writeFile(wrapper, `#!/bin/sh\nexec /usr/bin/prlimit --as=268435456 --cpu=5 --nproc=32 --fsize=8388608 --nofile=64 bwrap --unshare-all --die-with-parent --new-session --clearenv --ro-bind /usr /usr --ro-bind /lib /lib --ro-bind /lib64 /lib64 --proc /proc --dev /dev --tmpfs /tmp --bind "$1" /candidate.so --ro-bind ${quote(worker)} /worker --chdir /tmp /worker /candidate.so\n`, { mode: 0o700 });
-  const result = run(runner, [binary, candidate, wrapper]);
+  const result = await runIsolated(runner, [binary, candidate, wrapper]);
   const match = result.stdout.trim().match(/^PASS (\d+)$/);
   if (!match) throw new Error(`Hidden runner did not report PASS: ${result.stdout.trim()} ${result.stderr.trim()}`);
   report.testCount = Number(match[1]);
