@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   BLIND_COMPILE_SANDBOX_LIMITS,
   BLIND_RUNTIME_SANDBOX_LIMITS,
+  buildBlindCompileArgs,
+  buildBlindRuntimeArgs,
   prlimitArgs,
 } from '../../scripts/blind-sandbox-policy.mjs';
 
@@ -25,5 +27,28 @@ describe('blind sandbox resource policy', () => {
       maxOpenFiles: 64,
     });
     expect(prlimitArgs(BLIND_RUNTIME_SANDBOX_LIMITS)).toContain('--nproc=128');
+  });
+
+  it('creates the compile namespace before applying process limits', () => {
+    const args = buildBlindCompileArgs('/tmp/blind-build');
+    const namespaceIndex = args.indexOf('--unshare-all');
+    const prlimitIndex = args.indexOf('/usr/bin/prlimit');
+    expect(args[0]).toBe('bwrap');
+    expect(namespaceIndex).toBeGreaterThan(0);
+    expect(prlimitIndex).toBeGreaterThan(namespaceIndex);
+    expect(args.slice(prlimitIndex)).toContain('--nproc=64');
+    expect(args.at(-1)).toBe('candidate.so');
+  });
+
+  it('creates the runtime namespace before applying process limits', () => {
+    const args = buildBlindRuntimeArgs({ worker: '/tmp/worker', candidate: '/tmp/candidate.so' });
+    const namespaceIndex = args.indexOf('--unshare-all');
+    const prlimitIndex = args.indexOf('/usr/bin/prlimit');
+    expect(args[0]).toBe('bwrap');
+    expect(namespaceIndex).toBeGreaterThan(0);
+    expect(prlimitIndex).toBeGreaterThan(namespaceIndex);
+    expect(args.slice(prlimitIndex)).toContain('--nproc=128');
+    expect(args.at(-2)).toBe('/worker');
+    expect(args.at(-1)).toBe('/candidate.so');
   });
 });
