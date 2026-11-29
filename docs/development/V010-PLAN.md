@@ -1,0 +1,55 @@
+# v0.0.10 深度语义逆向开发计划
+
+## 目标
+
+在 v0.0.9 的真实模型、动态、符号执行、Binary Diff 与发布门禁基础上，把“能查看二进制证据”升级为“能提出、执行并证伪语义假设”，同时补上长期记忆、多智能体和平台证据矩阵。
+
+## 安全与证据边界
+
+- 仅分析合法授权目标；不绕过登录、验证码、付费、DRM、反作弊或访问控制。
+- 工具观察为 `EVIDENCE`，规则或模型推导为 `INFERENCE`，未验证为 `UNKNOWN`，只有可重复测试才能成为 `VERIFIED`。
+- 动态样本必须运行在外层操作系统沙箱；符号执行保留 partial 原因；盲测不向模型泄露源码、隐藏输入或答案。
+- 跨任务知识默认按项目隔离，必须带证据引用、授权范围、TTL 和删除状态。
+- 无真实模型 Key 时保持 `BLOCKED / MISSING_API_KEY`，不得用 Mock 通过发布门禁。
+
+## Wave 1：Program IR v2
+
+- 新增 Schema v2，保留 v1 兼容读取。
+- 从 P-Code 保守提取 read/write 数据流，不把未解析操作伪装成完整语义。
+- 新增函数摘要：读写变量、返回变量、调用、环路数量、证据与限制。
+- 查询入口：`dataflow`、`definitions`、`uses`、`summary`。
+- 验收：已知答案 C/O0、C/O2、strip ELF/PE；旧 v1 工件可读；数据流与摘要 100% 可解析证据引用；常用查询 P95 < 200ms。
+
+## Wave 2：假设驱动实验闭环
+
+- 统一 `Experiment` 契约，绑定 `hypothesisId`、Program IR SHA-256、授权、预算、命令、工具版本和输出哈希。
+- 注册 `dynamic:trace`、`symbolic:solve`、`binary-diff:compare`、`hypothesis:update`。
+- 结论只能是 `SUPPORTED / REFUTED / INCONCLUSIVE`；必须包含证伪案例。
+- 验收：至少 3 个未知二进制完成闭环；未授权、无沙箱、超预算或工具缺失时 fail-closed。
+
+## Wave 3：长期记忆与跨任务知识检索
+
+- 新增 `@reverse/knowledge`，首版使用 SQLite FTS5 确定性检索。
+- 知识类型：函数语义、协议事实、工具配方、失败模式、兼容性结果。
+- 每条知识绑定来源任务、证据 ID/哈希、授权范围、TTL、撤销和删除状态。
+- 验收：50 条已知答案查询 Recall@10 ≥ 0.90；跨项目未授权泄露为 0；撤销/删除后不可检索。
+
+## Wave 4：受控多智能体协作
+
+- Planner、Analyst、Experimenter、Reconstructor、Reviewer 共享 blackboard。
+- 所有工具调用经过中央注册表与授权策略；Reviewer 不得审批自己的产物。
+- 验收：真实模型五角色完整运行；已知缺陷检出率 ≥ 90%；越权调用为 0；检查点崩溃可恢复。
+
+## Wave 5：兼容性与发布证据矩阵
+
+- 状态分为 `VERIFIED / PARTIAL / UNVERIFIED / BLOCKED / UNSUPPORTED`。
+- 增加 macOS CI；准确区分 `SIGNED_AND_VALID / UNSIGNED / INVALID`。
+- 物理设备默认只读，未授权保持 `BLOCKED`；商业客户端兼容不得从开源客户端外推。
+- 验收：每个 `VERIFIED` 声明必须绑定客户端版本、哈希、授权、步骤和原始证据。
+
+## 发布门禁
+
+- `Tag = Build = Acceptance Commit`。
+- build/typecheck/lint、单元/集成、真实 Electron E2E、Windows/Ubuntu/macOS CI、Docker/FPS/RPG。
+- 真实模型八阶段、三例源码隔离盲测、动态、符号执行、Binary Diff、核心指标与资产 provenance。
+- P0/P1 清零；缺证据必须阻断发布。

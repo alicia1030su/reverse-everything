@@ -103,6 +103,29 @@ export interface SemanticHypothesis {
   falsification: string;
 }
 
+export interface DataFlowEdgeIr {
+  id: string;
+  functionId: string;
+  instructionId: string;
+  variable: string;
+  access: 'read' | 'write';
+  kindEvidence: 'INFERENCE';
+  evidenceIds: string[];
+}
+
+export interface FunctionSummaryIr {
+  id: string;
+  functionId: string;
+  readVariables: string[];
+  writtenVariables: string[];
+  returnVariables: string[];
+  calleeIds: string[];
+  loopCount: number;
+  kindEvidence: 'INFERENCE';
+  evidenceIds: string[];
+  limitations: string[];
+}
+
 export interface ProgramProvenance {
   inputSha256?: string;
   analyzer?: string;
@@ -113,7 +136,7 @@ export interface ProgramProvenance {
 }
 
 export interface ProgramIr {
-  schemaVersion: 1;
+  schemaVersion: 1 | 2;
   id: string;
   provenance?: ProgramProvenance;
   format: string;
@@ -130,6 +153,8 @@ export interface ProgramIr {
   xrefs: XrefIr[];
   evidence: EvidenceRef[];
   hypotheses: SemanticHypothesis[];
+  dataflow?: DataFlowEdgeIr[];
+  summaries?: FunctionSummaryIr[];
   limitations: string[];
 }
 
@@ -156,4 +181,6 @@ export interface ProgramStats {
   xrefs: number;
   hypotheses: number;
   decompiledFunctions: number;
+  dataflowEdges: number;
+  functionSummaries: number;
 }

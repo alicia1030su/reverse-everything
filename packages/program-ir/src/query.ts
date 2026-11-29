@@ -1,5 +1,5 @@
 import { evidenceById, requireRef } from './program.js';
-import type { BasicBlockIr, DataItemIr, FunctionContext, FunctionIr, ProgramIr } from './types.js';
+import type { BasicBlockIr, DataFlowEdgeIr, DataItemIr, FunctionContext, FunctionIr, FunctionSummaryIr, ProgramIr } from './types.js';
 
 export class ProgramQuery {
   readonly program: ProgramIr;
@@ -35,6 +35,22 @@ export class ProgramQuery {
       hypotheses: this.program.hypotheses.filter(item => item.functionId === fn.id),
       evidence: evidenceById(this.program, fn.evidenceIds),
     };
+  }
+  dataflow(idOrNameOrEntry: string): DataFlowEdgeIr[] {
+    const fn = this.function(idOrNameOrEntry);
+    return (this.program.dataflow ?? []).filter(edge => edge.functionId === fn.id);
+  }
+  summary(idOrNameOrEntry: string): FunctionSummaryIr {
+    const fn = this.function(idOrNameOrEntry);
+    const summary = this.program.summaries?.find(item => item.functionId === fn.id);
+    if (!summary) throw new Error(`No schema v2 summary for function: ${idOrNameOrEntry}`);
+    return summary;
+  }
+  definitions(idOrNameOrEntry: string, variable: string): DataFlowEdgeIr[] {
+    return this.dataflow(idOrNameOrEntry).filter(edge => edge.variable === variable && edge.access === 'write');
+  }
+  uses(idOrNameOrEntry: string, variable: string): DataFlowEdgeIr[] {
+    return this.dataflow(idOrNameOrEntry).filter(edge => edge.variable === variable && edge.access === 'read');
   }
   xrefsTo(address: string) { return this.program.xrefs.filter(xref => xref.to === address); }
   dataAt(address: string): DataItemIr | undefined { return this.program.data.find(item => item.address === address); }

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { assertProgramIr, ghidraMetadataToProgram, inferSemanticHypotheses, ProgramQuery, programStats, type GhidraProgramInput } from '@reverse/program-ir';
+import { assertProgramIr, ghidraMetadataToProgram, inferSemanticHypotheses, ProgramQuery, programStats, upgradeProgramIrToV2, type GhidraProgramInput } from '@reverse/program-ir';
 
 async function fixture(): Promise<GhidraProgramInput> {
   return JSON.parse(await readFile('tests/fixtures/program-ir/ghidra-metadata.json', 'utf8')) as GhidraProgramInput;
@@ -49,6 +49,35 @@ describe('Program IR', () => {
     assertProgramIr(program);
     expect(program.hypotheses.map(item => item.kind)).toContain('iteration');
     expect(program.hypotheses.every(item => item.kindEvidence === 'INFERENCE' && item.falsification.length > 10)).toBe(true);
+  });
+
+  it('upgrades to schema v2 with conservative dataflow and function summaries', async () => {
+    const base = ghidraMetadataToProgram(await fixture(), 'fixture');
+    const program = upgradeProgramIrToV2(base);
+    assertProgramIr(program);
+    expect(program.schemaVersion).toBe(2);
+    expect(base.schemaVersion).toBe(1);
+    expect(programStats(program)).toMatchObject({ dataflowEdges: 8, functionSummaries: 3 });
+    const query = new ProgramQuery(program);
+    expect(query.definitions('sum_bytes', 'sum')).toHaveLength(2);
+    expect(query.uses('sum_bytes', 'sum')).toHaveLength(3);
+    expect(query.uses('sum_bytes', 'data')).toHaveLength(1);
+    expect(query.summary('sum_bytes')).toMatchObject({ readVariables: ['length', 'sum', 'data'], writtenVariables: ['sum'], returnVariables: ['sum'], loopCount: 1, kindEvidence: 'INFERENCE' });
+    expect(program.dataflow?.every(edge => edge.kindEvidence === 'INFERENCE' && edge.evidenceIds.length > 0)).toBe(true);
+    expect(() => new ProgramQuery(base).summary('sum_bytes')).toThrow(/No schema v2 summary/);
+  });
+
+  it('rejects invalid schema v2 ownership and promoted dataflow claims', async () => {
+    const program = upgradeProgramIrToV2(ghidraMetadataToProgram(await fixture(), 'fixture'));
+    const badOwnership = structuredClone(program);
+    badOwnership.dataflow![0]!.functionId = badOwnership.functions.find(fn => fn.name === 'main')!.id;
+    expect(() => assertProgramIr(badOwnership)).toThrow(/inconsistent function ownership/);
+    const promoted = structuredClone(program);
+    promoted.dataflow![0]!.kindEvidence = 'EVIDENCE' as 'INFERENCE';
+    expect(() => assertProgramIr(promoted)).toThrow(/cannot be promoted to fact/);
+    const missing = structuredClone(program) as unknown as { schemaVersion: 2; dataflow?: unknown; summaries?: unknown };
+    delete missing.dataflow;
+    expect(() => assertProgramIr(missing as never)).toThrow(/requires dataflow and summaries/);
   });
 
   it('keeps legacy flat metadata compatible and reports absent structure', async () => {
