@@ -52,6 +52,16 @@ describe('v0.0.9 real-model stage prompts', () => {
     expect(final[1]).toContain('BLOCKED only when a required prior-stage deliverable is missing or contradictory');
   });
 
+  it('distinguishes repair diagnosis input from repaired source output', () => {
+    const stages = createV009RealModelStages(context);
+    const repair = stages.find(([stage]) => stage === 'test-repair')!;
+    const final = stages.find(([stage]) => stage === 'final-delivery')!;
+    expect(repair[1]).toContain('diagnosis field must describe the supplied failing input');
+    expect(repair[1]).toContain('source field must be the repaired output');
+    expect(final[1]).toContain('diagnosis refers to the failing input and source is the repaired output');
+    expect(final[1]).toContain('absence of #error in source is expected and is not a contradiction');
+  });
+
   it('fails closed instead of substituting empty prior-stage objects', () => {
     const stages = createV009RealModelStages(context);
     const repair = stages.find(([stage]) => stage === 'test-repair')!;
