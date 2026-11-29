@@ -6,6 +6,7 @@ import { ModelProviderService } from '../packages/autopilot/dist/providers.js';
 import { ProgramQuery } from '../packages/program-ir/dist/query.js';
 import { assertProgramIr, ghidraMetadataToProgram } from '../packages/program-ir/dist/index.js';
 import { assertFinalDeliveryPassed, serializeModelResponseEvidence } from './model-evidence.mjs';
+import { createV009RealModelStages } from './v009-real-model-prompts.mjs';
 
 const args = process.argv.slice(2);
 const value = name => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined; };
@@ -34,7 +35,6 @@ const schemas = {
 };
 
 const sha = text => createHash('sha256').update(text).digest('hex');
-const safe = text => String(text).split(/\r?\n/).map(line => line.slice(0, 2000)).join('\n').slice(0, 100_000);
 
 async function save(status, error) {
   report.status = status; report.completedAt = new Date().toISOString(); report.durationMs = Date.parse(report.completedAt) - Date.parse(startedAt); report.peakMemoryMB = Number((process.resourceUsage().maxRSS / 1024).toFixed(3)); if (error) report.error = error;
@@ -85,21 +85,12 @@ const service = new ModelProviderService({
   }],
 });
 
-const contextText = safe(JSON.stringify(context, null, 2));
 const previous = {};
-const stages = [
-  ['program-analysis', 'Analyze the authorized Program IR evidence. Do not invent missing facts.', `Program IR context:\n${contextText}`],
-  ['function-understanding', 'Explain the selected function using only the supplied evidence. Mark uncertainty explicitly.', `Selected function: ${context.function.name}\nProgram IR context:\n${contextText}`],
-  ['research-plan', 'Create a minimal evidence-driven plan to validate the function behavior and reconstruct it independently.', `Function: ${context.function.name}\nSignature: ${context.function.signature ?? 'unknown'}`],
-  ['tool-selection', 'Choose the smallest sufficient tool sequence from the allowlist. Do not choose tools that bypass access controls.', `Function: ${context.function.name}\nAvailable tools: program-ir-query, dynamic-trace, symbolic-execute, binary-diff, build-test`],
-  ['behavior-hypothesis', 'State one falsifiable behavior hypothesis grounded in the Program IR.', `Function: ${context.function.name}\nProgram IR context:\n${contextText}`],
-  ['reconstruction', 'Reconstruct the selected function as a standalone C source file. Preserve the observed signature and behavior. Do not use external libraries.', `Function: ${context.function.name}\nSignature: ${context.function.signature ?? 'unknown'}\nProgram IR context:\n${contextText}`],
-  ['test-repair', 'Repair the supplied C source by removing the deliberate benchmark error. Keep behavior unchanged and add at least one concrete test.', `Deliberate failing source:\n${previous.reconstruction ? `#error deliberate repair benchmark\n${previous.reconstruction.source}` : '#error deliberate repair benchmark\nint repaired(void) { return 0; }'}`],
-  ['final-delivery', 'Deliver an evidence-first summary. Status must be BLOCKED if any required evidence is missing; never claim tests that were not run.', `Function: ${context.function.name}\nAnalysis: ${safe(JSON.stringify(previous['program-analysis'] ?? {}))}\nHypothesis: ${safe(JSON.stringify(previous['behavior-hypothesis'] ?? {}))}\nReconstruction: ${safe(JSON.stringify(previous.reconstruction ?? {}))}\nRepair: ${safe(JSON.stringify(previous['test-repair'] ?? {}))}`],
-];
+const stages = createV009RealModelStages(context);
 
 try {
-  for (const [stage, system, prompt] of stages) {
+  for (const [stage, system, buildPrompt] of stages) {
+    const prompt = buildPrompt(previous);
     const result = await service.complete({ role: stage === 'reconstruction' || stage === 'test-repair' ? 'code' : 'main', taskId: `v009-${stage}`, requiredCapabilities: ['structuredOutput'], maxTokens: 4096, system, prompt, schema: schemas[stage] });
     if (!result.parsed) throw new Error(`${stage} did not return structured output`);
     if (!result.requestId || result.finishReason !== 'stop' || result.usageSource !== 'provider' || result.refusal) throw new Error(`${stage} lacks complete provider response evidence`);
