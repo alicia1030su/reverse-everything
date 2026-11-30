@@ -21,13 +21,14 @@ try {
   const constantBinary = path.join(work, 'constant');
   const incrementBinary = path.join(work, 'increment');
   await writeFile(constantSource, '#include <stdio.h>\nint main(void) { puts("10"); return 0; }\n');
-  await writeFile(incrementSource, '#include <stdio.h>\nint main(void) { int c = getchar(); if (c == EOF) return 2; putchar(c + 1); return 0; }\n');
+  await writeFile(incrementSource, '#include <stdio.h>\nint increment(int c) { return c + 1; }\nint main(void) { int c = getchar(); if (c == EOF) return 2; putchar(increment(c)); return 0; }\n');
   for (const [source, binary] of [[constantSource, constantBinary], [incrementSource, incrementBinary]]) {
     const compiled = spawnSync('gcc', ['-O0', '-g', source, '-o', binary], { encoding: 'utf8', shell: false, windowsHide: true });
     if (compiled.error || compiled.status !== 0) throw new Error(`Fixture compilation failed: ${compiled.error?.message ?? compiled.stderr}`);
   }
   const isolationRoot = path.join(work, 'isolation');
-  await mkdir(isolationRoot, { recursive: true });
+  const dynamicCwd = path.join(isolationRoot, 'cwd');
+  await mkdir(dynamicCwd, { recursive: true });
   store = new ExperimentStore(path.join(work, 'experiments.sqlite'));
   const engine = new ExperimentEngine({
     store,
@@ -48,7 +49,7 @@ try {
   const constantHypothesis = makeHypothesis('constant', 'The constant fixture writes 10 to stdout.');
   const constantExperiment = engine.plan({
     hypothesisId: constantHypothesis.id, kind: 'dynamic:trace', programIrSha256: sha256(JSON.stringify(constantIr)), inputSampleSha256: await fileSha256(constantBinary),
-    input: { binaryPath: constantBinary, cwd: work }, environment, budget: { timeoutMs: 30_000, maxOutputBytes: 8 * 1024 * 1024 },
+    input: { binaryPath: constantBinary, cwd: dynamicCwd }, environment, budget: { timeoutMs: 30_000, maxOutputBytes: 8 * 1024 * 1024 },
     sandbox: { status: 'enclosed', mechanism: sandboxMechanism },
   });
   const constantResult = await engine.run(constantExperiment.id, (_hypothesis, experiment) => {
@@ -61,7 +62,7 @@ try {
   const falseHypothesis = makeHypothesis('constant', 'The constant fixture writes 11 to stdout.');
   const falseExperiment = engine.plan({
     hypothesisId: falseHypothesis.id, kind: 'dynamic:trace', programIrSha256: sha256(JSON.stringify(constantIr)), inputSampleSha256: await fileSha256(constantBinary),
-    input: { binaryPath: constantBinary, cwd: work }, environment, budget: { timeoutMs: 30_000, maxOutputBytes: 8 * 1024 * 1024 },
+    input: { binaryPath: constantBinary, cwd: dynamicCwd }, environment, budget: { timeoutMs: 30_000, maxOutputBytes: 8 * 1024 * 1024 },
     sandbox: { status: 'enclosed', mechanism: sandboxMechanism },
   });
   const falseResult = await engine.run(falseExperiment.id, (_hypothesis, experiment) => {
@@ -74,7 +75,7 @@ try {
   const incrementHypothesis = makeHypothesis('increment', 'The increment fixture maps input byte 0x04 to output byte 0x05.');
   const incrementExperiment = engine.plan({
     hypothesisId: incrementHypothesis.id, kind: 'symbolic:solve', programIrSha256: sha256(JSON.stringify(incrementIr)), inputSampleSha256: await fileSha256(incrementBinary),
-    input: { binaryPath: incrementBinary, target: { function: 'main', expectedOutput: '5' }, input: { source: 'stdin', sizeBytes: 1, inputBytes: '04' }, maxPaths: 8, maxStates: 2000 },
+    input: { binaryPath: incrementBinary, target: { function: 'increment', expectedOutput: '5' }, input: { source: 'stdin', sizeBytes: 1, inputBytes: '04' }, maxPaths: 8, maxStates: 2000 },
     environment, budget: { timeoutMs: 60_000, maxOutputBytes: 8 * 1024 * 1024 }, sandbox: { status: 'enclosed', mechanism: sandboxMechanism },
   });
   const incrementResult = await engine.run(incrementExperiment.id, (_hypothesis, experiment) => {
