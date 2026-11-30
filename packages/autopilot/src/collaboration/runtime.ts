@@ -95,7 +95,7 @@ export class AgentRuntime {
           const toolOutput = output.action === 'call-tool' ? await this.executeTool(session, run, output, controller.signal) : undefined;
           this.db.raw.exec('BEGIN IMMEDIATE');
           try {
-            this.store.finishRun(run, { status: 'SUCCEEDED', output, providerId: result.providerId, model: result.model, ...(result.requestId !== undefined ? { requestId: result.requestId } : {}), ...(result.finishReason !== undefined ? { finishReason: result.finishReason } : {}), usage: result.usage, usageSource: result.usageSource, refusal: result.refusal, rawResponse: result.content, costUsd: result.costUsd, responseSha256: result.responseSha256 }, owner);
+            this.store.finishRun(run, { status: 'SUCCEEDED', output, providerId: result.providerId, model: result.model, ...(result.requestId !== undefined ? { requestId: result.requestId } : {}), ...(result.finishReason !== undefined ? { finishReason: result.finishReason } : {}), usage: result.usage, usageSource: result.usageSource, refusal: result.refusal, rawResponse: result.rawResponse, costUsd: result.costUsd, responseSha256: result.responseSha256 }, owner);
             if (role === 'reviewer') this.applyReview(session, run, output); else this.applyAction(session, run, output, toolOutput);
             session.revision++; session.updatedAt = new Date().toISOString();
             if (!this.store.save(session, session.revision - 1, session.status, undefined, owner)) throw new AgentRuntimeError('AGENT_CONFLICT', 'Agent session revision or lease conflict', 409);
