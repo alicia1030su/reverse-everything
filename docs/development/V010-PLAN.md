@@ -60,6 +60,9 @@
 - Planner、Analyst、Experimenter、Reconstructor、Reviewer 共享 blackboard。
 - 所有工具调用经过中央注册表与授权策略；Reviewer 不得审批自己的产物。
 - 验收：真实模型五角色完整运行；已知缺陷检出率 ≥ 90%；越权调用为 0；检查点崩溃可恢复。
+- 当前实现：Schema 9 持久化 session/run/tool-call/review、blackboard revision CAS、模型预算预留与结算、租约 heartbeat/fencing、五角色有界状态机与独立 Reviewer。
+- 安全收口：远程模型需项目级 `remoteAiAllowed + network-access`；Wave 5 仅开放只读工具，拒绝模型覆盖 projectId；ACCEPT 必须引用当前 blackboard 证据，REJECT 必须给出 findings；最终完成必须存在针对最新 producer 的独立 review。
+- 独立复审发现的 8 个 P1 已修复并加入反例，复审 P0=0/P1=0。真实远程五角色运行仍缺 API Key，保持 `BLOCKED/MISSING_API_KEY`，不得以 mock 替代。
 
 ## Wave 6：兼容性与发布证据矩阵
 
