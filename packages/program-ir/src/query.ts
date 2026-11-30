@@ -1,5 +1,5 @@
 import { evidenceById, requireRef } from './program.js';
-import type { BasicBlockIr, DataFlowEdgeIr, DataItemIr, FunctionContext, FunctionIr, FunctionSummaryIr, ProgramIr } from './types.js';
+import type { BasicBlockIr, CallEffectIr, DataFlowEdgeIr, DataItemIr, FunctionContext, FunctionIr, FunctionSummaryIr, IndirectCallIr, LoopIr, MemoryAccessIr, ProgramIr, TypeInferenceIr } from './types.js';
 
 export class ProgramQuery {
   readonly program: ProgramIr;
@@ -51,6 +51,75 @@ export class ProgramQuery {
   }
   uses(idOrNameOrEntry: string, variable: string): DataFlowEdgeIr[] {
     return this.dataflow(idOrNameOrEntry).filter(edge => edge.variable === variable && edge.access === 'read');
+  }
+  private reachingDefinitions(idOrNameOrEntry: string, variable: string): Array<{ definition: DataFlowEdgeIr; use: DataFlowEdgeIr }> {
+    const fn = this.function(idOrNameOrEntry);
+    const edges = this.dataflow(fn.id).filter(edge => edge.variable === variable);
+    const byInstruction = new Map<string, { reads: DataFlowEdgeIr[]; writes: DataFlowEdgeIr[] }>();
+    for (const edge of edges) {
+      const entry = byInstruction.get(edge.instructionId) ?? { reads: [], writes: [] };
+      entry[edge.access === 'read' ? 'reads' : 'writes'].push(edge); byInstruction.set(edge.instructionId, entry);
+    }
+    const incoming = new Map(fn.blockIds.map(id => [id, new Set<string>()]));
+    const outgoing = new Map(fn.blockIds.map(id => [id, new Set<string>()]));
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const blockId of fn.blockIds) {
+        const block = this.blocks.get(blockId); if (!block) continue;
+        const definitions = new Set<string>();
+        for (const predecessorId of block.predecessorIds) for (const id of outgoing.get(predecessorId) ?? []) definitions.add(id);
+        for (const instructionId of block.instructionIds) for (const definition of byInstruction.get(instructionId)?.writes ?? []) { definitions.clear(); definitions.add(definition.id); }
+        const next = outgoing.get(blockId)!;
+        if (definitions.size !== next.size || [...definitions].some(id => !next.has(id))) { outgoing.set(blockId, definitions); changed = true; }
+      }
+    }
+    for (const blockId of fn.blockIds) {
+      const block = this.blocks.get(blockId); if (!block) continue;
+      const definitions = new Set<string>();
+      for (const predecessorId of block.predecessorIds) for (const id of outgoing.get(predecessorId) ?? []) definitions.add(id);
+      incoming.set(blockId, definitions);
+    }
+    const edgeById = new Map(edges.map(edge => [edge.id, edge]));
+    const result: Array<{ definition: DataFlowEdgeIr; use: DataFlowEdgeIr }> = []; const seen = new Set<string>();
+    for (const blockId of fn.blockIds) {
+      const block = this.blocks.get(blockId); if (!block) continue;
+      let current = new Set<string>();
+      for (const instructionId of block.instructionIds) {
+        // Reads precede writes within one P-Code instruction; a write in that same
+        // instruction cannot define the old value being read.
+        for (const use of byInstruction.get(instructionId)?.reads ?? []) {
+          const reaching = current.size > 0 ? [...current] : [...(incoming.get(blockId) ?? [])];
+          for (const id of reaching) {
+            const definition = edgeById.get(id); if (!definition) continue;
+            const key = `${definition.id}:${use.id}`; if (seen.has(key)) continue; seen.add(key); result.push({ definition, use });
+          }
+        }
+        for (const definition of byInstruction.get(instructionId)?.writes ?? []) current = new Set([definition.id]);
+      }
+    }
+    return result;
+  }
+  defUseChain(idOrNameOrEntry: string, variable: string): Array<{ definition: DataFlowEdgeIr; use: DataFlowEdgeIr }> {
+    return this.reachingDefinitions(idOrNameOrEntry, variable);
+  }
+  useDefChain(idOrNameOrEntry: string, variable: string): Array<{ definition: DataFlowEdgeIr; use: DataFlowEdgeIr }> {
+    return this.reachingDefinitions(idOrNameOrEntry, variable);
+  }
+  memoryAccesses(idOrNameOrEntry: string): MemoryAccessIr[] {
+    const fn = this.function(idOrNameOrEntry); return (this.program.memoryAccesses ?? []).filter(item => item.functionId === fn.id);
+  }
+  typeInferences(idOrNameOrEntry: string): TypeInferenceIr[] {
+    const fn = this.function(idOrNameOrEntry); return (this.program.typeInferences ?? []).filter(item => item.functionId === fn.id);
+  }
+  callEffects(idOrNameOrEntry: string): CallEffectIr[] {
+    const fn = this.function(idOrNameOrEntry); return (this.program.callEffects ?? []).filter(item => item.callerId === fn.id);
+  }
+  loops(idOrNameOrEntry: string): LoopIr[] {
+    const fn = this.function(idOrNameOrEntry); return (this.program.loops ?? []).filter(item => item.functionId === fn.id);
+  }
+  indirectCalls(idOrNameOrEntry: string): IndirectCallIr[] {
+    const fn = this.function(idOrNameOrEntry); return (this.program.indirectCalls ?? []).filter(item => item.functionId === fn.id);
   }
   xrefsTo(address: string) { return this.program.xrefs.filter(xref => xref.to === address); }
   dataAt(address: string): DataItemIr | undefined { return this.program.data.find(item => item.address === address); }

@@ -126,6 +126,71 @@ export interface FunctionSummaryIr {
   limitations: string[];
 }
 
+export type MemorySpace = 'stack' | 'heap' | 'global' | 'readonly' | 'unknown';
+
+export interface MemoryAccessIr {
+  id: string;
+  functionId: string;
+  instructionId: string;
+  variable?: string;
+  address?: string;
+  space: MemorySpace;
+  access: 'read' | 'write';
+  sizeBits?: number;
+  kindEvidence: 'INFERENCE' | 'UNKNOWN';
+  evidenceIds: string[];
+}
+
+export interface TypeInferenceIr {
+  id: string;
+  functionId: string | null;
+  variableId?: string;
+  location: string;
+  inferredType: string;
+  widthBits?: number;
+  source: 'ghidra' | 'pcode' | 'propagation';
+  confidence: number;
+  kindEvidence: 'EVIDENCE' | 'INFERENCE';
+  evidenceIds: string[];
+}
+
+export interface CallEffectIr {
+  id: string;
+  callSiteId: string;
+  callerId: string;
+  calleeId: string;
+  parameterReads: number[];
+  returnVariable?: string;
+  globalReads: string[];
+  globalWrites: string[];
+  memoryEffects: 'unknown' | 'none' | 'read' | 'write' | 'read-write';
+  kindEvidence: 'INFERENCE' | 'UNKNOWN';
+  evidenceIds: string[];
+}
+
+export interface LoopIr {
+  id: string;
+  functionId: string;
+  /** Natural loops have one dominating header; irreducible loops do not. */
+  headerBlockId?: string;
+  bodyBlockIds: string[];
+  exitBlockIds: string[];
+  backEdgeSourceIds: string[];
+  kind: 'natural' | 'irreducible';
+  kindEvidence: 'INFERENCE';
+  evidenceIds: string[];
+}
+
+export interface IndirectCallIr {
+  id: string;
+  functionId: string;
+  instructionId: string;
+  target?: string;
+  resolved: boolean;
+  kindEvidence: 'UNKNOWN' | 'INFERENCE';
+  evidenceIds: string[];
+}
+
 export interface ProgramProvenance {
   inputSha256?: string;
   analyzer?: string;
@@ -155,6 +220,11 @@ export interface ProgramIr {
   hypotheses: SemanticHypothesis[];
   dataflow?: DataFlowEdgeIr[];
   summaries?: FunctionSummaryIr[];
+  memoryAccesses?: MemoryAccessIr[];
+  typeInferences?: TypeInferenceIr[];
+  callEffects?: CallEffectIr[];
+  loops?: LoopIr[];
+  indirectCalls?: IndirectCallIr[];
   limitations: string[];
 }
 
@@ -183,4 +253,9 @@ export interface ProgramStats {
   decompiledFunctions: number;
   dataflowEdges: number;
   functionSummaries: number;
+  memoryAccesses?: number;
+  typeInferences?: number;
+  callEffects?: number;
+  loops?: number;
+  indirectCalls?: number;
 }
