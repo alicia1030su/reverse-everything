@@ -1,6 +1,6 @@
 # 升级与回滚指南
 
-当前正式版：**v0.0.8 / Schema 7**。v0.0.8 已通过 Windows v0.0.7→v0.0.8 覆盖升级、Schema 7 迁移、用户数据/项目保留及 Game/Legacy smoke。升级前必须备份整个 `data/`；数据库迁移不是数据备份的替代品。
+当前正式版：**v0.0.9 / Schema 7**。v0.0.9 已发布并通过 Windows/Ubuntu、Ghidra PE/ELF、动态、符号执行与 Binary Diff 门禁。开发中的 v0.0.10 将使用 Schema 8，尚未正式发布。升级前必须备份整个 `data/`；数据库迁移不是数据备份的替代品。
 
 ## 通用升级步骤
 
@@ -30,6 +30,13 @@
 - 验证旧任务可打开、历史产物可下载、备份可验证，以及新 Autopilot 任务可创建、恢复和取消。
 - v0.0.8 正式候选已通过 Windows v0.0.7→v0.0.8 覆盖安装、Schema 7 迁移、用户数据/项目保留、Game Revival 与 Legacy 独立启动 smoke。
 
+## v0.0.9 → v0.0.10 开发版（Schema 7 → 8）
+
+- Schema 8 新增 `knowledge` 与 `knowledge_fts`，用于证据绑定的长期知识检索；旧项目、任务、上传、证据、设置和 Autopilot 记录保持兼容。
+- 启动后开发版应报告 `schemaVersion=8`。确认既有项目与工件可读取、备份可验证，并检查知识检索只返回当前项目内有效授权且未撤销、未过期、未删除的记录。
+- 若 FTS 表或触发器缺失，启动迁移会重建索引；备份校验会拒绝缺少知识表、索引或触发器的数据库。
+- 该章节仅描述开发中迁移，不代表 v0.0.10 已发布或已完成正式升级验收。
+
 ## 回滚
 
 ### 应用回滚
@@ -41,10 +48,10 @@
 ### 数据兼容边界
 
 - 旧版本不认识的更高 Schema 会被拒绝；不能仅替换 EXE 后继续使用已升级数据库。
-- Schema 5→6 会新增字段，Schema 6→7 会新增表。回滚到旧程序时应恢复旧备份，而不是删除新表或手改 `PRAGMA user_version`。
+- Schema 5→6 会新增字段，Schema 6→7 与 7→8 会新增表。回滚到旧程序时应恢复旧备份，而不是删除新表或手改 `PRAGMA user_version`。
 - 若升级后已创建新任务或写入新证据，先导出需要保留的内容；恢复旧备份会丢失这些后续写入。
 - 自动 `pre-v*.sqlite` 备份只覆盖数据库，不包含全部上传、产物和密钥，不能单独替代完整 `data/` 备份。
 
 ## 历史：v0.0.4 → v0.0.5（Schema 3 → 4）
 
-v0.0.5 引入 `console_profiles`、`analysis_plans`、`authorization_scopes`、`tool_installations`、`demo_runs` 和 `project_deletion_intents`，升级后预期版本 `0.0.5`、Schema 4。该节仅用于旧环境迁移；从 v0.0.5 及以后版本升级应按当前章节连续迁移到 Schema 7，不要停留在旧预期。
+v0.0.5 引入 `console_profiles`、`analysis_plans`、`authorization_scopes`、`tool_installations`、`demo_runs` 和 `project_deletion_intents`，升级后预期版本 `0.0.5`、Schema 4。该节仅用于旧环境迁移；从 v0.0.5 及以后版本升级应按当前章节连续迁移到目标 Schema，不要停留在旧预期。

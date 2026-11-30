@@ -9,6 +9,7 @@ import { discoveryQuestions, mergeAnswers, unansweredRequired } from './question
 import { createAutopilotPlan, readySteps, replanAutopilotPlan } from './planner.js';
 import { createDefaultToolRegistry, ToolRegistry } from './tools.js';
 import type { ExperimentEngine } from '@reverse/experiments';
+import type { KnowledgeStore } from '@reverse/knowledge';
 import { relativeParts, runSecureFs } from './secure-fs.js';
 import { createDeliveryPackage, type DeliveryArtifactSource, type DeliveryCheckSource } from './delivery.js';
 import {
@@ -28,7 +29,7 @@ export interface WorkflowPort {
   available?(adapter: AdapterName): boolean | Promise<boolean>;
 }
 export interface AutopilotEngineOptions {
-  dataDir: string; workflow?: WorkflowPort; tools?: ToolRegistry; experiments?: ExperimentEngine; leaseMs?: number; pollMs?: number; workerId?: string; maxNoProgressSteps?: number;
+  dataDir: string; workflow?: WorkflowPort; tools?: ToolRegistry; experiments?: ExperimentEngine; knowledge?: KnowledgeStore; leaseMs?: number; pollMs?: number; workerId?: string; maxNoProgressSteps?: number;
 }
 interface AutopilotRow {
   id: string; project_id: string; conversation_id: string; prompt: string; idempotency_key: string; intent_json: string; questions_json: string;
@@ -104,7 +105,7 @@ export class AutopilotEngine {
     this.maxNoProgressSteps = positive(options.maxNoProgressSteps ?? 3, 3, 'maxNoProgressSteps');
   }
   get workflow(): WorkflowPort | undefined { return this.options.workflow; }
-  get tools(): ToolRegistry { return this.options.tools ??= createDefaultToolRegistry(this.options.experiments ? { experiments: this.options.experiments } : {}); }
+  get tools(): ToolRegistry { return this.options.tools ??= createDefaultToolRegistry({ ...(this.options.experiments ? { experiments: this.options.experiments } : {}), ...(this.options.knowledge ? { knowledge: this.options.knowledge } : {}) }); }
 
   private immediate<T>(work: () => T): T {
     this.db.raw.exec('BEGIN IMMEDIATE');
@@ -434,6 +435,7 @@ export class AutopilotEngine {
         if (copied.operation !== 'copy') throw new AutopilotError('安全文件复制响应类型无效', 'AUTOPILOT_PROTOCOL', 502);
         input = { ...(step.toolInput ?? {}), programIrPath: fileName, expectedSha256: artifact.sha256 }; break;
       }
+      case 'knowledge:search': case 'knowledge:remember': input = step.toolInput ?? {}; break;
       case 'build:allowlisted': case 'test:allowlisted': case 'package:allowlisted': input = { cwd }; break;
       default: throw new AutopilotError(`本地工具未实现: ${step.tool}`, 'TOOL_UNAVAILABLE', 503);
     }

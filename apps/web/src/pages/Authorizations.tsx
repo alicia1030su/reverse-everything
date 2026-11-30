@@ -5,7 +5,7 @@ import { Ban, CheckCircle2, KeyRound, Plus, ShieldCheck } from 'lucide-react';
 import { api, type AuthorizationRecord } from '../api';
 import { Badge, Button, Card, Empty, ErrorNotice, Field, Notice, PageTitle, Spinner, inputClass } from '../components/ui';
 
-const operationOptions = ['read-target', 'execute-analyzer', 'extract-archive', 'network-access', 'device-access'];
+const operationOptions = ['read-target', 'execute-analyzer', 'extract-archive', 'network-access', 'device-access', 'knowledge-write'];
 function parseList(value: string): string[] { return value.split(/[,，\n]/).map(item => item.trim()).filter(Boolean); }
 function authorizationState(item: AuthorizationRecord): { label: string; tone: 'success' | 'danger' | 'warn' | 'neutral' } {
   if (item.revokedAt) return { label: '已撤销', tone: 'danger' };
