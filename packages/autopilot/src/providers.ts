@@ -184,6 +184,14 @@ export class ModelProviderService {
     this.providers.forEach(assertProfile);
   }
   getSettings():ModelProviderSettings{return {version:4,providers:this.publicProviders(),roleAssignments:structuredClone(this.roleAssignments),updatedAt:nowIso()};}
+  roleHasRemoteProvider(role:ModelRole):boolean{
+    const local=(url:string)=>{try{const host=new URL(url).hostname.replace(/^\[|\]$/g,'').toLowerCase();return host==='localhost'||host.endsWith('.localhost')||host==='::1'||/^127\./.test(host);}catch{return false;}};
+    const assigned=role==='fallback'?undefined:this.roleAssignments[role];
+    const primary=assigned?this.providers.filter(item=>assigned.includes(item.id)&&item.enabled):this.providers.filter(item=>item.enabled&&item.roles.includes(role));
+    const ids=new Set(primary.map(item=>item.id));
+    const fallback=this.providers.filter(item=>item.enabled&&item.roles.includes('fallback')&&!ids.has(item.id));
+    return [...primary,...fallback].some(item=>!local(item.baseUrl));
+  }
   getUsage():{taskId:string;tokens:number;costUsd:number}[]{
     return [...this.budgets.entries()].map(([taskId,budget])=>({taskId,tokens:budget.tokens,costUsd:budget.costMicrousd/1_000_000})).sort((a,b)=>a.taskId.localeCompare(b.taskId));
   }
