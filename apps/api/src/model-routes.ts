@@ -45,7 +45,7 @@ function safeAdapter():FetchLike{
 }
 
 export interface ModelRouteOptions { db:Database; secretStore:SecretStore }
-export function registerModelRoutes(app:FastifyInstance,{db,secretStore}:ModelRouteOptions):void{
+export function registerModelRoutes(app:FastifyInstance,{db,secretStore}:ModelRouteOptions):ModelProviderService{
   const load=():ModelProviderSettings|null=>{const raw=db.settings()[SETTINGS_KEY];if(!raw)return null;try{const value=JSON.parse(raw) as ModelProviderSettings;return value.version===4?value:null;}catch{return null;}};
   const settingsStore={load:async()=>load(),save:async(settings:ModelProviderSettings)=>{db.setSetting(SETTINGS_KEY,JSON.stringify(settings));}};
   const service=new ModelProviderService({secretStore,settingsStore,fetchImpl:safeAdapter()});
@@ -73,4 +73,5 @@ export function registerModelRoutes(app:FastifyInstance,{db,secretStore}:ModelRo
   });
   app.post('/api/models/roles',async req=>{await initialize();const body=object(req.body);const input=object(body.roleAssignments??body);const assignments:RoleAssignments={};for(const [role,value] of Object.entries(input)){if(role==='fallback'||!MODEL_ROLES.includes(role as ModelRole)||!Array.isArray(value)||value.length>50||value.some(id=>typeof id!=='string'||!ID.test(id)))throw new AppError('BAD_REQUEST','Invalid role assignments',400);assignments[role as Exclude<ModelRole,'fallback'>]=[...new Set(value as string[])];}await service.setRoleAssignments(assignments);return {roleAssignments:assignments};});
   app.get('/api/models/usage',async()=>{await initialize();let persisted:{taskId:string;tokens:number;costUsd:number}[]=[];try{persisted=JSON.parse(db.settings()[USAGE_KEY]??'[]') as {taskId:string;tokens:number;costUsd:number}[];}catch{}const merged=new Map(persisted.map(item=>[item.taskId,item]));for(const item of service.getUsage())merged.set(item.taskId,item);  return {items:[...merged.values()],scope:'process-and-persisted'};});
+  return service;
 }
