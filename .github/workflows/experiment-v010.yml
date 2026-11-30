@@ -36,7 +36,7 @@ jobs:
           python3 -m pip install --disable-pip-version-check angr==9.2.160 pycparser==2.23 z3-solver==4.13.0.0 bitstring==4.4.0
       - run: npm ci --no-audit --no-fund
       - name: Build experiment engine and real runners
-        run: npm run build -w @reverse/experiments
+        run: npm run build
       - name: Verify dynamic, symbolic and falsification cases
         run: node scripts/verify-experiment-engine.mjs --output artifacts/experiment-v010/experiment-engine.json
         env:
