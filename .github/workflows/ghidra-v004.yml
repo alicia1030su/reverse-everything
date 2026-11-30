@@ -11,6 +11,8 @@ on:
       - 'packages/program-ir/**'
       - 'scripts/ghidra-analyze-headless.mjs'
       - 'scripts/verify-ghidra.mjs'
+      - 'scripts/verify-decompiler-registry.mjs'
+      - 'packages/decompiler/**'
       - 'tests/fixtures/ghidra/**'
       - 'tests/unit/deep-adapters.test.ts'
       - 'tests/unit/program-ir.test.ts'
