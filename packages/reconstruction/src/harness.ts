@@ -7,7 +7,7 @@ typedef size_t (*invoke_fn)(const unsigned char *, size_t, unsigned char *, size
 typedef struct { size_t cap, outcap; unsigned char *input; } frame_t;
 static uint64_t fingerprint(const unsigned char *p, size_t n) { uint64_t h=1469598103934665603ULL; for(size_t i=0;i<n;i++){h^=p[i];h*=1099511628211ULL;} return h; }
 int main(int argc, char **argv) {
-  if (argc != 3) return 64;
+  if (argc != 2) return 64;
   frame_t *frames=NULL; size_t count=0, slots=0;
   for (;;) {
     frame_t f={0,0,NULL};
