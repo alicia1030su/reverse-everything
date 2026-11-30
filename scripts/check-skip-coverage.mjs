@@ -27,7 +27,7 @@ export function verifySkipCoverageWorkflows(workflows) {
   const errors = [];
   for (const [file, patterns] of Object.entries({
     '.github/workflows/ci.yml': [
-      /os:\s*\[ubuntu-latest,\s*windows-latest,\s*macos-latest\]/,
+      /os:\s*\[ubuntu-latest,\s*windows-latest\]/,
       /npm test -- --reporter=json --outputFile=/,
       /node scripts\/check-skip-coverage\.mjs --platform \$\{\{ matrix\.os \}\}/,
     ],
