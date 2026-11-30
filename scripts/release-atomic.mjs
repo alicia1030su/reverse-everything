@@ -564,10 +564,12 @@ async function main() {
     if (release?.draft === false) {
       await verifyPublicRelease(repo, release, tag, commit, expected, releaseId);
       console.log('Public Release already verified: ' + tag);
+      console.log('release_id=' + release.id);
     } else {
       const draft = await ensureDraft(repo, tag, commit, manifestSha256, releaseId, dir);
       console.log('Draft Release verified: ' + tag);
       console.log('Release ID: ' + draft.id);
+      console.log('release_id=' + draft.id);
     }
   } else if (command === 'upload') {
     await upload(repo, tag, dir, commit, manifestSha256, expected, releaseId);

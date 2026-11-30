@@ -5,6 +5,8 @@ import path from 'node:path';
 import type { JsonObject } from '@reverse/contracts';
 import { AutopilotError, type ToolDefinition } from './types.js';
 import { registerProgramIrQueryTool } from './program-ir-tool.js';
+import { registerExperimentTools } from './experiment-tools.js';
+import type { ExperimentEngine } from '@reverse/experiments';
 
 export interface ToolBudget { timeoutMs: number; maxDiskMB: number }
 export interface ToolInvokeContext {
@@ -144,9 +146,10 @@ async function checksumFiles(files: string[]): Promise<string> {
   return `${lines.join('\n')}\n`;
 }
 
-export function createDefaultToolRegistry(): ToolRegistry {
+export function createDefaultToolRegistry(options: { experiments?: ExperimentEngine } = {}): ToolRegistry {
   const registry = new ToolRegistry();
   registerProgramIrQueryTool(registry);
+  if (options.experiments) registerExperimentTools(registry, options.experiments);
   const analyzers: [string, string, string[]][] = [
     ['website', 'Bounded same-origin website capture and static compatibility analysis', ['URL', 'HTML']],
     ['file', 'Read-only static file identification and bounded content analysis', ['PE', 'ELF', 'Mach-O', 'ZIP', 'UNKNOWN']],

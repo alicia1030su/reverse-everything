@@ -8,6 +8,7 @@ import { detectIntent } from './intent.js';
 import { discoveryQuestions, mergeAnswers, unansweredRequired } from './questions.js';
 import { createAutopilotPlan, readySteps, replanAutopilotPlan } from './planner.js';
 import { createDefaultToolRegistry, ToolRegistry } from './tools.js';
+import type { ExperimentEngine } from '@reverse/experiments';
 import { relativeParts, runSecureFs } from './secure-fs.js';
 import { createDeliveryPackage, type DeliveryArtifactSource, type DeliveryCheckSource } from './delivery.js';
 import {
@@ -27,7 +28,7 @@ export interface WorkflowPort {
   available?(adapter: AdapterName): boolean | Promise<boolean>;
 }
 export interface AutopilotEngineOptions {
-  dataDir: string; workflow?: WorkflowPort; tools?: ToolRegistry; leaseMs?: number; pollMs?: number; workerId?: string; maxNoProgressSteps?: number;
+  dataDir: string; workflow?: WorkflowPort; tools?: ToolRegistry; experiments?: ExperimentEngine; leaseMs?: number; pollMs?: number; workerId?: string; maxNoProgressSteps?: number;
 }
 interface AutopilotRow {
   id: string; project_id: string; conversation_id: string; prompt: string; idempotency_key: string; intent_json: string; questions_json: string;
@@ -103,7 +104,7 @@ export class AutopilotEngine {
     this.maxNoProgressSteps = positive(options.maxNoProgressSteps ?? 3, 3, 'maxNoProgressSteps');
   }
   get workflow(): WorkflowPort | undefined { return this.options.workflow; }
-  get tools(): ToolRegistry { return this.options.tools ??= createDefaultToolRegistry(); }
+  get tools(): ToolRegistry { return this.options.tools ??= createDefaultToolRegistry(this.options.experiments ? { experiments: this.options.experiments } : {}); }
 
   private immediate<T>(work: () => T): T {
     this.db.raw.exec('BEGIN IMMEDIATE');

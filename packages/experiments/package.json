@@ -1,0 +1,26 @@
+{
+  "name": "@reverse/experiments",
+  "version": "0.0.9",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@reverse/binary-diff": "0.0.9",
+    "@reverse/contracts": "0.0.9",
+    "@reverse/dynamic-analysis": "0.0.9",
+    "@reverse/program-ir": "0.0.9",
+    "@reverse/symbolic-execution": "0.0.9"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "22.18.6"
+  }
+}

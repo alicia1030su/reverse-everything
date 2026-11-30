@@ -15,6 +15,7 @@
   "dependencies": {
     "@reverse/contracts": "0.0.9",
     "@reverse/evidence": "0.0.9",
+    "@reverse/experiments": "0.0.9",
     "@reverse/program-ir": "0.0.9",
     "@reverse/program-semantics": "0.0.9",
     "@reverse/workflow": "0.0.9"

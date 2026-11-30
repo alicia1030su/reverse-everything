@@ -108,6 +108,16 @@ describe('Binary Diff', () => {
     expect(report.limitations.join(' ')).toMatch(/evidence IDs/);
   });
 
+  it('does not force unique-name matches below the similarity threshold', async () => {
+    const metadata = await fixture();
+    const before = ghidraMetadataToProgram(metadata, 'before');
+    const changed = structuredClone(metadata);
+    changed.functions[0]!.blocks = [];
+    const after = ghidraMetadataToProgram(changed, 'after');
+    const report = diffPrograms({ before, after, options: { minSimilarity: 0.99 } });
+    expect(report.matches.some(match => match.beforeName === 'sum_bytes' && match.method === 'unique-name')).toBe(false);
+  });
+
   it('rejects invalid bounds instead of producing unbounded comparisons', async () => {
     const program = ghidraMetadataToProgram(await fixture(), 'bounds');
     expect(() => diffPrograms({ before: program, after: program, options: { maxFunctions: 0 } })).toThrow(/maxFunctions/);

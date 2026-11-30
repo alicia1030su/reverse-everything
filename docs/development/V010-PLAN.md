@@ -20,12 +20,19 @@
 - 查询入口：`dataflow`、`definitions`、`uses`、`summary`。
 - 验收：已知答案 C/O0、C/O2、strip ELF/PE；旧 v1 工件可读；数据流与摘要 100% 可解析证据引用；常用查询 P95 < 200ms。
 
+## Wave 0：真实基线审计（已完成）
+
+详见 `V010-WAVE0-AUDIT.md`。已修复真实 Ghidra 管线未输出 v2、Draft Release 二次查询竞态、Desktop sidecar CPU 漏计、安全复制失败残留、Tron 重连窗口续期、Autopilot 路径泄露、Binary Diff 弱匹配和 CI rerun 工件冲突等可复现问题。
+
 ## Wave 2：假设驱动实验闭环
 
-- 统一 `Experiment` 契约，绑定 `hypothesisId`、Program IR SHA-256、授权、预算、命令、工具版本和输出哈希。
+- 统一 `Experiment` 契约，绑定 `hypothesisId`、Program IR SHA-256、输入样本 SHA-256、授权、预算、分析器版本、沙箱状态和输出哈希。
+- 新增 `@reverse/experiments`，提供持久化 Hypothesis/Experiment 状态机、有界执行、证据引用和历史修订。
 - 注册 `dynamic:trace`、`symbolic:solve`、`binary-diff:compare`、`hypothesis:update`。
-- 结论只能是 `SUPPORTED / REFUTED / INCONCLUSIVE`；必须包含证伪案例。
-- 验收：至少 3 个未知二进制完成闭环；未授权、无沙箱、超预算或工具缺失时 fail-closed。
+- 结论只能是 `SUPPORTED / REFUTED / INCONCLUSIVE`；模型不能直接写入 `VERIFIED`。
+- 验收：至少 3 个未知二进制完成闭环；未授权、无沙箱、超预算或工具缺失时 fail-closed；包含真实反例。
+- 当前实现：SQLite 持久化 Hypothesis/Experiment、revision CAS、输入/输出 SHA-256 绑定、动态/符号沙箱门禁、GDB/angr/Binary Diff runner、Autopilot 工具与 REST API。
+- 当前验证：8 项引擎单测、1 项 Autopilot 工具闭环、1 项 REST API 真实 Binary Diff 闭环；全量 1060 passed / 18 skipped。Linux 真实验收工作流 `experiment-v010.yml` 已添加，待 CI 执行。
 
 ## Wave 3：长期记忆与跨任务知识检索
 

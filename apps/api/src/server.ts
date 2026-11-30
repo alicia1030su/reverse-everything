@@ -23,6 +23,8 @@ import { registerResearchRoutes } from './research.js';
 import { registerGameRevivalRoutes } from './game-revival.js';
 import { registerLegacyRoutes } from './legacy-routes.js';
 import { registerAutopilotRoutes } from './autopilot-routes.js';
+import { createExperimentRuntime } from './experiments.js';
+import { registerExperimentRoutes } from './experiment-routes.js';
 import { registerModelRoutes } from './model-routes.js';
 import { registerBinaryDiffRoutes } from './binary-diff-routes.js';
 import { AutopilotEngine, AutopilotError, type SecretStore } from '@reverse/autopilot';
@@ -92,10 +94,12 @@ export async function buildServer(options:ServerOptions={}) {
     has:async ref=>Boolean(db.settings()[`model_secret:${ref}`]),
   };
   registerModelRoutes(app,{db,secretStore:modelSecretStore});
-  const autopilot=new AutopilotEngine(db,{dataDir,workflow:engine});
+  const experimentRuntime=createExperimentRuntime(dataDir);
+  registerExperimentRoutes(app,{db,engine:experimentRuntime.engine});
+  const autopilot=new AutopilotEngine(db,{dataDir,workflow:engine,experiments:experimentRuntime.engine});
   registerAutopilotRoutes(app,{db,engine:autopilot,dataDir,serializeProjectMutation});
   autopilot.start();
-  app.addHook('onClose',async()=>autopilot.close());
+  app.addHook('onClose',async()=>{await autopilot.close();experimentRuntime.store.close();});
   const assertBackupCapacity=async()=>{const current=backups.list();const usedBytes=current.reduce((total,backup)=>total+backup.sizeBytes,0);if(current.length>=backupMaxCount)throw new AppError('CONFLICT','Backup count limit exceeded',409);if(usedBytes>backupMaxBytes)throw new AppError('CONFLICT','Backup byte limit exceeded',409);const pages=db.raw.prepare('PRAGMA page_count').get() as {page_count:number};const pageSize=db.raw.prepare('PRAGMA page_size').get() as {page_size:number};if(usedBytes+Number(pages.page_count)*Number(pageSize.page_size)>backupMaxBytes)throw new AppError('CONFLICT','Backup byte limit exceeded',409);};
   const restoreUsage=async()=>{const root=path.join(dataDir,'restores');const usage={dirs:0,files:0,bytes:0};let rootInfo;try{rootInfo=await lstat(root);}catch(error){if((error as {code?:string}).code==='ENOENT')return usage;throw error;}if(rootInfo.isSymbolicLink()||!rootInfo.isDirectory())throw new AppError('CONFLICT','Restore quota directory is unsafe',409);const walk=async(directory:string)=>{const entries=await readdir(directory,{withFileTypes:true});for(const entry of entries){const file=path.join(directory,entry.name);const info=await lstat(file);if(info.isSymbolicLink())throw new AppError('CONFLICT','Restore quota directory contains a symbolic link',409);if(info.isDirectory())await walk(file);else if(info.isFile()){usage.files++;usage.bytes+=info.size;}else throw new AppError('CONFLICT','Restore quota directory contains an unsafe file',409);}};for(const entry of await readdir(root,{withFileTypes:true})){const target=path.join(root,entry.name);const info=await lstat(target);if(info.isSymbolicLink()||!info.isDirectory())throw new AppError('CONFLICT','Restore quota directory contains an unsafe entry',409);usage.dirs++;await walk(target);}return usage;};
   const assertRestoreCapacity=async(id:string)=>{requireBackup(id);const backup=backups.list().find(item=>item.id===id)!;const usage=await restoreUsage();const size=backup.sizeBytes;if(usage.dirs>=restoreMaxDirs)throw new AppError('CONFLICT','Restore directory limit exceeded',409);if(usage.files+1>restoreMaxFiles)throw new AppError('CONFLICT','Restore file limit exceeded',409);if(usage.bytes+size>restoreMaxBytes)throw new AppError('CONFLICT','Restore byte limit exceeded',409);};

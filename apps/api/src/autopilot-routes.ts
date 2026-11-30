@@ -4,6 +4,7 @@ import { AppError, type ErrorCode, type JsonObject, type Page } from '@reverse/c
 import { safeArtifactName, snapshotVerifiedFile } from '@reverse/evidence';
 import { AutopilotEngine, AutopilotError, type AutopilotArtifactRecord, type AutopilotTask, type CreateAutopilotInput, type SubmitAnswersInput } from '@reverse/autopilot';
 import type { Database } from '@reverse/workflow';
+import { redactAbsolutePaths } from './security.js';
 
 export interface AutopilotRouteOptions {
   db: Database;
@@ -140,10 +141,10 @@ export function registerAutopilotRoutes(app: FastifyInstance, options: Autopilot
     task(req.params.id);
     const { limit, offset } = pagination(req.query as Record<string, unknown>);
     const messages = engine.messages(req.params.id);
-    return page(messages.slice(offset, offset + limit), messages.length, limit, offset);
+    return page(redactAbsolutePaths(messages.slice(offset, offset + limit)), messages.length, limit, offset);
   });
 
-  app.get<{ Params: { id: string } }>('/api/autopilot/tasks/:id/artifacts', async req => { task(req.params.id); return engine.artifacts(req.params.id); });
+  app.get<{ Params: { id: string } }>('/api/autopilot/tasks/:id/artifacts', async req => { task(req.params.id); return redactAbsolutePaths(engine.artifacts(req.params.id)); });
 
   app.get<{ Params: { id: string; name: string } }>('/api/autopilot/tasks/:id/artifacts/:name', async (req, reply) => {
     task(req.params.id);
@@ -180,7 +181,7 @@ export function registerAutopilotRoutes(app: FastifyInstance, options: Autopilot
     const send = () => {
       for (const event of db.eventsAfter(req.params.id, last, 200)) {
         last = event.id;
-        res.write(`id: ${last}\nevent: ${event.type}\ndata: ${JSON.stringify(event.payload)}\n\n`);
+        res.write(`id: ${last}\nevent: ${event.type}\ndata: ${JSON.stringify(redactAbsolutePaths(event.payload))}\n\n`);
       }
     };
     send();

@@ -920,9 +920,10 @@ jobs:
           TAG: ${{ needs.freeze.outputs.tag }}
         run: |
           set -euo pipefail
-          node scripts/release-atomic.mjs ensure-draft \
-            --dir dist/release --tag "$TAG" --commit "$COMMIT" --repo "$GITHUB_REPOSITORY"
-          release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          draft_output="$(node scripts/release-atomic.mjs ensure-draft \
+            --dir dist/release --tag "$TAG" --commit "$COMMIT" --repo "$GITHUB_REPOSITORY")"
+          printf '%s\n' "$draft_output"
+          release_id="$(printf '%s\n' "$draft_output" | sed -n 's/^release_id=//p' | tail -n 1)"
           test -n "$release_id"
           echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
 

@@ -16,6 +16,7 @@ export interface DesktopResourceProcess {
   ppid?: number;
   rssMB: number;
   cpuSeconds?: number;
+  cpuPercent?: number;
   name?: string;
 }
 
@@ -138,6 +139,7 @@ export function createDesktopMetricsCollector(options: DesktopMetricsCollectorOp
   const maxProcesses = Math.max(1, Math.min(256, Math.floor(options.maxProcesses ?? 64)));
   const maxLimitations = Math.max(1, Math.min(32, Math.floor(options.maxLimitations ?? 12)));
   const previousCpu = new Map<string, PreviousCpu>();
+  const previousSidecarCpu = new Map<string, PreviousCpu>();
   let previousNodeCpu: PreviousCpu | undefined;
   let peakTreeRssMB = 0;
 
@@ -222,7 +224,9 @@ export function createDesktopMetricsCollector(options: DesktopMetricsCollectorOp
       }
 
       const sidecarProcesses: DesktopProcessMetric[] = [];
+      const seenSidecarCpuKeys = new Set<string>();
       const missingSidecars = new Set<'api' | 'worker'>();
+      let sidecarCpuPercent = 0;
       for (const sidecar of sidecars) {
         if (!Number.isSafeInteger(sidecar.pid) || (sidecar.pid ?? 0) <= 0 || !sidecar.snapshot) {
           missingSidecars.add(sidecar.kind);
@@ -257,7 +261,19 @@ export function createDesktopMetricsCollector(options: DesktopMetricsCollectorOp
         const tree = [byPid.get(rootPid)!, ...descendants([...byPid.values()], rootPid)];
         if (tree.length > MAX_SIDECAR_TREE_PROCESSES) addLimitation(`${sidecar.kind} sidecar process tree truncated to ${MAX_SIDECAR_TREE_PROCESSES} entries; RSS totals may be incomplete`);
         const processSamplingUnavailable = snapshot.limitations?.includes(PROCESS_SAMPLING_LIMITATION) === true;
+        let observedSidecarCpu = 0;
+        let hasProcessCpu = false;
         for (const [index, process] of tree.slice(0, MAX_SIDECAR_TREE_PROCESSES).entries()) {
+          const cpuKey = `${sidecar.kind}:${process.pid}`;
+          seenSidecarCpuKeys.add(cpuKey);
+          const previous = previousSidecarCpu.get(cpuKey);
+          let cpuPercent: number | undefined;
+          if (!processSamplingUnavailable && finiteNonNegative(process.cpuSeconds)) {
+            if (previous && now > previous.at) cpuPercent = Math.max(0, process.cpuSeconds - previous.cpuSeconds) / ((now - previous.at) / 1000) / Math.max(1, options.cpuCount()) * 100;
+            else if (finiteNonNegative(process.cpuPercent)) cpuPercent = process.cpuPercent;
+            previousSidecarCpu.set(cpuKey, { at: now, cpuSeconds: process.cpuSeconds });
+          }
+          if (cpuPercent !== undefined) { observedSidecarCpu += cpuPercent; hasProcessCpu = true; }
           sidecarProcesses.push({
             pid: process.pid,
             ...(process.ppid !== undefined ? { ppid: process.ppid } : {}),
@@ -265,12 +281,17 @@ export function createDesktopMetricsCollector(options: DesktopMetricsCollectorOp
             ...(process.name ? { name: process.name.slice(0, 120) } : {}),
             rssMB: round(process.rssMB),
             ...(!processSamplingUnavailable && finiteNonNegative(process.cpuSeconds) ? { cpuSeconds: round(process.cpuSeconds) } : {}),
+            ...(cpuPercent !== undefined ? { cpuPercent: round(cpuPercent, 2) } : {}),
             ...(observedAt ? { observedAt } : {}),
             source: `${sidecar.kind}-resource-snapshot`,
           });
         }
+        if (!hasProcessCpu && finiteNonNegative(snapshot.cpuPercent)) observedSidecarCpu = snapshot.cpuPercent;
+        sidecarCpuPercent += observedSidecarCpu;
       }
       for (const kind of missingSidecars) addLimitation(`${kind} sidecar RSS unavailable from local resource snapshots; no value fabricated`);
+      for (const key of previousSidecarCpu.keys()) if (!seenSidecarCpuKeys.has(key)) previousSidecarCpu.delete(key);
+      const totalCpuPercent = electronCpuPercent + sidecarCpuPercent;
 
       const rolePriority: Record<DesktopMetricRole, number> = { main: 0, api: 1, worker: 1, renderer: 2, gpu: 3, utility: 4, other: 5, 'sidecar-child': 6 };
       const byPid = new Map<number, DesktopProcessMetric>();
@@ -299,7 +320,7 @@ export function createDesktopMetricsCollector(options: DesktopMetricsCollectorOp
       const api = sidecars.find(sidecar => sidecar.kind === 'api')?.snapshot;
       const worker = sidecars.find(sidecar => sidecar.kind === 'worker')?.snapshot;
       const runningTasks = api?.runningTasks ?? worker?.runningTasks;
-      const pressure = treeRssMB >= 950 || electronCpuPercent >= 99 ? 'danger' : treeRssMB >= 700 || electronCpuPercent >= 90 ? 'pressure' : 'normal';
+      const pressure = treeRssMB >= 950 || totalCpuPercent >= 99 ? 'danger' : treeRssMB >= 700 || totalCpuPercent >= 90 ? 'pressure' : 'normal';
 
       return {
         source: 'desktop',
@@ -312,7 +333,7 @@ export function createDesktopMetricsCollector(options: DesktopMetricsCollectorOp
         selfRssMB: round(selfRssMB),
         childRssMB: round(Math.max(0, treeRssMB - selfRssMB)),
         heapUsedMB: finiteNonNegative(memory.heapUsed) ? round(memory.heapUsed / 1024 / 1024) : 0,
-        cpuPercent: round(electronCpuPercent, 2),
+        cpuPercent: round(totalCpuPercent, 2),
         handles: Number.isSafeInteger(handles) && handles >= 0 ? handles : 0,
         peakTreeRssMB: round(peakTreeRssMB),
         ...(finiteNonNegative(api?.dataDirBytes) ? { dataDirBytes: api.dataDirBytes } : {}),

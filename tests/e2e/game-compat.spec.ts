@@ -123,7 +123,10 @@ test('Tron original client keeps room and player position through refresh and se
   expect(resumed.y).toBeLessThanOrEqual(positionBeforeRefresh.y);
   expect(resumed.connected).toBe(true);
   await tron!.close(); tron = undefined;
+  const restartDeadline = Date.now() + 10_000;
   tron = await startTronServer({ port: tronPort, reset: false, reconnectGraceMs: 10_000 });
+  const persisted = JSON.parse(await readFile(path.join(process.cwd(), 'data/game-compat/tron/state.json'), 'utf8')) as { rooms: Array<{ reconnectDeadline?: number }> };
+  expect(persisted.rooms[0]?.reconnectDeadline).toBeLessThanOrEqual(restartDeadline);
   // The retained client emits joinRoom only on page load; reload after the
   // independent server is listening so its stable room/nickname identity resumes.
   await pageA.reload();

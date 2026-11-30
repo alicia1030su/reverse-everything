@@ -205,8 +205,17 @@ def _posix_copy(source: str, root: str, parts: list[str], subdirectory: str | No
             if expected_sha256 is not None and actual != expected_sha256:
                 raise SecureFsError("HASH_MISMATCH", "source SHA-256 mismatch")
             os.fsync(out_fd)
-        finally:
+        except BaseException:
             os.close(out_fd)
+            out_fd = -1
+            try:
+                os.unlink(name, dir_fd=destination)
+            except FileNotFoundError:
+                pass
+            raise
+        finally:
+            if out_fd >= 0:
+                os.close(out_fd)
         return os.path.join(root, *parts, *([subdirectory] if subdirectory else []), name), actual
     finally:
         os.close(source_fd)
@@ -294,6 +303,8 @@ if os.name == "nt":
     kernel32.ReadFile.restype = wintypes.BOOL
     kernel32.FlushFileBuffers.argtypes = [wintypes.HANDLE]
     kernel32.FlushFileBuffers.restype = wintypes.BOOL
+    kernel32.SetFileInformationByHandle.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    kernel32.SetFileInformationByHandle.restype = wintypes.BOOL
     ntdll.NtCreateFile.argtypes = [
         ctypes.POINTER(wintypes.HANDLE), wintypes.ULONG, ctypes.POINTER(OBJECT_ATTRIBUTES),
         ctypes.POINTER(IO_STATUS_BLOCK), ctypes.POINTER(ctypes.c_longlong), wintypes.ULONG,
@@ -310,6 +321,34 @@ if os.name == "nt":
     def _close_win(handle: int) -> None:
         if handle and handle != INVALID_HANDLE_VALUE:
             kernel32.CloseHandle(handle)
+
+    def _nt_delete_relative(parent: int, name: str) -> None:
+        raw = name.encode("utf-16-le")
+        buffer = ctypes.create_unicode_buffer(name)
+        unicode = UNICODE_STRING(len(raw), len(raw) + 2, ctypes.cast(buffer, wintypes.LPWSTR))
+        attributes = OBJECT_ATTRIBUTES(ctypes.sizeof(OBJECT_ATTRIBUTES), parent, ctypes.pointer(unicode), 0, None, None)
+        status_block = IO_STATUS_BLOCK()
+        handle = wintypes.HANDLE()
+        status = ntdll.NtCreateFile(
+            ctypes.byref(handle), DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE, ctypes.byref(attributes), ctypes.byref(status_block),
+            None, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_ALL, FILE_OPEN,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT, None, 0,
+        )
+        if status == STATUS_OBJECT_NAME_NOT_FOUND:
+            raise FileNotFoundError(name)
+        if status != STATUS_SUCCESS:
+            raise SecureFsError("PATH_FORBIDDEN", f"cannot open partial output for deletion: NT status {status:#x}")
+        try:
+            info = BY_HANDLE_FILE_INFORMATION()
+            if not kernel32.GetFileInformationByHandle(handle, ctypes.byref(info)):
+                raise _win_error("cannot inspect partial output")
+            if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT or info.nNumberOfLinks != 1:
+                raise SecureFsError("PATH_FORBIDDEN", "refusing to delete a linked or reparse-point output")
+            disposition = ctypes.c_byte(1)
+            if not kernel32.SetFileInformationByHandle(handle, 4, ctypes.byref(disposition), ctypes.sizeof(disposition)):
+                raise _win_error("cannot delete partial output", "WRITE_FAILED")
+        finally:
+            _close_win(handle)
 
     def _open_win_absolute(path: str, *, directory: bool) -> int:
         access = (FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE) if directory else GENERIC_READ
@@ -500,8 +539,17 @@ if os.name == "nt":
                     raise SecureFsError("HASH_MISMATCH", "source SHA-256 mismatch")
                 if not kernel32.FlushFileBuffers(out_handle):
                     raise _win_error("cannot flush file", "WRITE_FAILED")
-            finally:
+            except BaseException:
                 _close_win(out_handle)
+                out_handle = -1
+                try:
+                    _nt_delete_relative(destination, name)
+                except FileNotFoundError:
+                    pass
+                raise
+            finally:
+                if out_handle >= 0:
+                    _close_win(out_handle)
             return os.path.join(root, *parts, *([subdirectory] if subdirectory else []), name), actual
         finally:
             _close_win(source_handle)

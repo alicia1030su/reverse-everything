@@ -95,6 +95,21 @@ class SecureFsTests(unittest.TestCase):
         self.assertEqual(list(outside.iterdir()), [])
         self.assertEqual((self.work / "reports-original" / "race.json").read_bytes(), b"safe")
 
+    def test_failed_copy_removes_partial_output_and_allows_retry(self):
+        source = self.root / "source.json"
+        source.write_bytes(b"safe")
+        request = {
+            "operation": "copy", "source": str(source), "root": str(self.root), "directoryParts": ["work"],
+            "fileName": "copy.json", "maxBytes": 1024, "expectedSha256": "0" * 64,
+        }
+        with self.assertRaises(helper.SecureFsError) as caught:
+            helper.secure_copy(request)
+        self.assertEqual(caught.exception.code, "HASH_MISMATCH")
+        self.assertFalse((self.work / "copy.json").exists())
+        request["expectedSha256"] = helper.hashlib.sha256(b"safe").hexdigest()
+        copied = helper.secure_copy(request)
+        self.assertEqual(copied["sha256"], request["expectedSha256"])
+
     def test_rejects_hard_linked_input(self):
         source = self.root / "source.json"
         source.write_bytes(b"safe")
