@@ -26,6 +26,7 @@ describe.skipIf(!linux)('isolated function reconstruction', () => {
     const programIr = structuredClone(fixture);
     Object.assign(programIr.functions[0]!, { signature: contract.cSignature, returnType: contract.returnType });
     const report = await reconstructFunction({ programIr, contract, hiddenTests: vectors, originalPath: binary, outputDir: path.join(root, 'out'), generate: async request => { expect(JSON.stringify(request)).not.toContain('outputHex'); expect(JSON.stringify(request.contract)).not.toContain('adapterSource'); return { source: sources[call++]!, notes: ['candidate'] }; } });
+    expect(report.error).toBeUndefined();
     expect(report.status).toBe('SAMPLE_EQUIVALENT');
     expect(report.attempts.map(item => item.failure)).toEqual(['BUILD_FAILED', undefined]);
     expect(report.attempts[1]?.vectorsPassed).toBe(2);
@@ -44,6 +45,7 @@ describe.skipIf(!linux)('isolated function reconstruction', () => {
     const output = Buffer.alloc(13); output.writeInt32LE(14, 1); output.writeInt16LE(-6, 5); output[7] = 9;
     const programIr = structuredClone(fixture); Object.assign(programIr.functions[0]!, { signature: recordContract.cSignature, returnType: recordContract.returnType });
     const report = await reconstructFunction({ programIr, contract: recordContract, hiddenTests: [{ id: 'struct-float', inputHex: input.toString('hex'), outputHex: output.toString('hex') }], originalPath: binary, outputDir: path.join(root, 'out'), generate: async () => ({ source: await readFile(original, 'utf8'), notes: ['struct candidate'] }) });
+    expect(report.error).toBeUndefined();
     expect(report.status).toBe('SAMPLE_EQUIVALENT');
     expect(report.attempts[0]?.vectorsPassed).toBe(1);
   });
