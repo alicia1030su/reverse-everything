@@ -217,6 +217,57 @@ CREATE TRIGGER IF NOT EXISTS knowledge_fts_update AFTER UPDATE OF title,content,
   INSERT INTO knowledge_fts(rowid,title,content,tags_json) VALUES (new.rowid,new.title,new.content,new.tags_json);
 END;`;
 
+const AGENTS_SCHEMA = `CREATE TABLE IF NOT EXISTS agent_sessions (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  autopilot_task_id TEXT REFERENCES autopilot_tasks(id) ON DELETE SET NULL,
+  authorization_id TEXT NOT NULL REFERENCES authorization_scopes(id) ON DELETE CASCADE,
+  goal TEXT NOT NULL, status TEXT NOT NULL, revision INTEGER NOT NULL,
+  blackboard_json TEXT NOT NULL, budget_json TEXT NOT NULL, checkpoint_json TEXT NOT NULL,
+  lease_owner TEXT, lease_expires_at TEXT, error TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_project ON agent_sessions(project_id,created_at);
+CREATE INDEX IF NOT EXISTS idx_agent_sessions_status ON agent_sessions(status,lease_expires_at);
+CREATE TABLE IF NOT EXISTS agent_runs_v2 (
+  id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+  role TEXT NOT NULL, status TEXT NOT NULL, attempt INTEGER NOT NULL, idempotency_key TEXT NOT NULL UNIQUE,
+  input_revision INTEGER NOT NULL, input_sha256 TEXT NOT NULL, output_json TEXT, output_sha256 TEXT,
+  provider_id TEXT, model TEXT, request_id TEXT, finish_reason TEXT, usage_json TEXT,
+  cost_usd REAL NOT NULL DEFAULT 0, response_sha256 TEXT, response_content TEXT,
+  usage_source TEXT, refusal INTEGER, error TEXT,
+  started_at TEXT NOT NULL, ended_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_agent_runs_session ON agent_runs_v2(session_id,role,started_at);
+CREATE TABLE IF NOT EXISTS agent_tool_calls (
+  id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES agent_runs_v2(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+  tool_name TEXT NOT NULL, tool_version TEXT NOT NULL, input_json TEXT NOT NULL, input_sha256 TEXT NOT NULL,
+  output_json TEXT, output_sha256 TEXT, status TEXT NOT NULL, authorization_id TEXT NOT NULL,
+  permission_snapshot_json TEXT NOT NULL, idempotency_key TEXT NOT NULL UNIQUE, error TEXT, created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_agent_tools_session ON agent_tool_calls(session_id,created_at);
+CREATE TABLE IF NOT EXISTS agent_reviews (
+  id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES agent_sessions(id) ON DELETE CASCADE,
+  reviewer_run_id TEXT NOT NULL REFERENCES agent_runs_v2(id) ON DELETE CASCADE,
+  target_run_id TEXT NOT NULL REFERENCES agent_runs_v2(id) ON DELETE CASCADE,
+  target_sha256 TEXT NOT NULL, decision TEXT NOT NULL, findings_json TEXT NOT NULL,
+  evidence_refs_json TEXT NOT NULL, created_at TEXT NOT NULL,
+  CHECK(reviewer_run_id <> target_run_id), UNIQUE(session_id,target_run_id,target_sha256));`;
+
+function ensureAgentsSchema(raw: DatabaseSync): void { raw.exec(AGENTS_SCHEMA); }
+
+export function assertAgentsSchema(raw: DatabaseSync): void {
+  const required: Record<string, string[]> = {
+    agent_sessions: ['id','project_id','autopilot_task_id','authorization_id','goal','status','revision','blackboard_json','budget_json','checkpoint_json','lease_owner','lease_expires_at','error','created_at','updated_at'],
+    agent_runs_v2: ['id','session_id','role','status','attempt','idempotency_key','input_revision','input_sha256','output_json','output_sha256','provider_id','model','request_id','finish_reason','usage_json','cost_usd','response_sha256','response_content','usage_source','refusal','error','started_at','ended_at'],
+    agent_tool_calls: ['id','run_id','session_id','tool_name','tool_version','input_json','input_sha256','output_json','output_sha256','status','authorization_id','permission_snapshot_json','idempotency_key','error','created_at'],
+    agent_reviews: ['id','session_id','reviewer_run_id','target_run_id','target_sha256','decision','findings_json','evidence_refs_json','created_at'],
+  };
+  for (const [table, columns] of Object.entries(required)) {
+    const present = raw.prepare("SELECT type FROM sqlite_master WHERE name=?").get(table) as {type:string}|undefined;
+    if (!present || present.type !== 'table') throw new Error(`Database schema 9 integrity check failed: missing table ${table}`);
+    const actual = new Set((raw.prepare(`PRAGMA table_info("${table}")`).all() as {name:string}[]).map(column => column.name));
+    const missing = columns.filter(column => !actual.has(column));
+    if (missing.length) throw new Error(`Database schema 9 integrity check failed: missing column(s) ${table}.${missing.join(',')}`);
+  }
+}
+
 function ensureKnowledgeSchema(raw: DatabaseSync): void {
   const hadFts = raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='knowledge_fts'").get();
   const hadTriggers = ['knowledge_fts_insert','knowledge_fts_delete','knowledge_fts_update'].every(name => raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name=?").get(name));
@@ -345,8 +396,10 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
     addColumnIfMissing(raw, 'game_files', 'ino', 'TEXT');
     addColumnIfMissing(raw, 'game_profiles', 'behavior_json', 'TEXT');
     ensureKnowledgeSchema(raw);
+    ensureAgentsSchema(raw);
     assertSchema6(raw);
     assertKnowledgeSchema(raw);
+    assertAgentsSchema(raw);
     return {previousVersion,version:SCHEMA_VERSION,applied:[]};
   }
   let backupPath: string | undefined;
@@ -362,8 +415,10 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
     const actualVersion=Number((raw.prepare('PRAGMA user_version').get() as {user_version:number}).user_version);
     if (actualVersion >= SCHEMA_VERSION) {
       ensureKnowledgeSchema(raw);
+      ensureAgentsSchema(raw);
       assertSchema6(raw);
       assertKnowledgeSchema(raw);
+      assertAgentsSchema(raw);
       raw.exec('COMMIT');return {previousVersion,version:SCHEMA_VERSION,...(backupPath?{backupPath}:{}),applied:[]};
     }
     raw.exec(BASE_SCHEMA);
@@ -451,8 +506,14 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
       raw.prepare('INSERT OR REPLACE INTO schema_migrations (version,applied_at,backup_path) VALUES (?,?,?)').run(8,new Date().toISOString(),backupPath??null);
       applied.push(8);
     }
+    if (actualVersion < 9) {
+      ensureAgentsSchema(raw);
+      raw.prepare('INSERT OR REPLACE INTO schema_migrations (version,applied_at,backup_path) VALUES (?,?,?)').run(9,new Date().toISOString(),backupPath??null);
+      applied.push(9);
+    }
     assertSchema6(raw);
     assertKnowledgeSchema(raw);
+    assertAgentsSchema(raw);
     raw.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
     raw.exec('COMMIT');
   } catch (error) {
