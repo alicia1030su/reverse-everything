@@ -29,7 +29,8 @@ import { KnowledgeStore } from '@reverse/knowledge';
 import { registerKnowledgeRoutes } from './knowledge-routes.js';
 import { registerModelRoutes } from './model-routes.js';
 import { registerBinaryDiffRoutes } from './binary-diff-routes.js';
-import { AutopilotEngine, AutopilotError, type SecretStore } from '@reverse/autopilot';
+import { AgentRuntime, AutopilotEngine, AutopilotError, type SecretStore } from '@reverse/autopilot';
+import { registerAgentRoutes } from './agent-routes.js';
 
 export interface ServerOptions { dataDir?: string; db?: Database; token?: string; webDir?: string; resourceDir?: string; logger?: boolean; backgroundResources?: boolean; rateLimitPerMinute?: number }
 const KINDS: ProjectKind[] = ['website','software','game','security','protocol','hardware','firmware','console'];
@@ -95,13 +96,15 @@ export async function buildServer(options:ServerOptions={}) {
     delete:async ref=>{db.raw.prepare('DELETE FROM settings WHERE key=?').run(`model_secret:${ref}`);},
     has:async ref=>Boolean(db.settings()[`model_secret:${ref}`]),
   };
-  registerModelRoutes(app,{db,secretStore:modelSecretStore});
+  const modelService=registerModelRoutes(app,{db,secretStore:modelSecretStore});
   const experimentRuntime=createExperimentRuntime(dataDir);
   registerExperimentRoutes(app,{db,engine:experimentRuntime.engine});
   const knowledgeStore=new KnowledgeStore(db.raw);
   registerKnowledgeRoutes(app,{db,store:knowledgeStore});
   const autopilot=new AutopilotEngine(db,{dataDir,workflow:engine,experiments:experimentRuntime.engine,knowledge:knowledgeStore});
   registerAutopilotRoutes(app,{db,engine:autopilot,dataDir,serializeProjectMutation});
+  const agentRuntime=new AgentRuntime(db,modelService,autopilot.tools,{workspaceRoot:path.join(dataDir,'agents')});
+  registerAgentRoutes(app,{db,runtime:agentRuntime});
   autopilot.start();
   app.addHook('onClose',async()=>{await autopilot.close();experimentRuntime.store.close();});
   const assertBackupCapacity=async()=>{const current=backups.list();const usedBytes=current.reduce((total,backup)=>total+backup.sizeBytes,0);if(current.length>=backupMaxCount)throw new AppError('CONFLICT','Backup count limit exceeded',409);if(usedBytes>backupMaxBytes)throw new AppError('CONFLICT','Backup byte limit exceeded',409);const pages=db.raw.prepare('PRAGMA page_count').get() as {page_count:number};const pageSize=db.raw.prepare('PRAGMA page_size').get() as {page_size:number};if(usedBytes+Number(pages.page_count)*Number(pageSize.page_size)>backupMaxBytes)throw new AppError('CONFLICT','Backup byte limit exceeded',409);};
