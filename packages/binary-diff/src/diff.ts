@@ -298,7 +298,10 @@ export function diffPrograms(input: { before: ProgramIr; after: ProgramIr; optio
   for (const [name, left] of beforeNames) {
     const right = afterNames.get(name);
     if (!right || left.length !== 1 || right.length !== 1) continue;
-    accept({ before: left[0]!, after: right[0]!, score: similarity(left[0]!, right[0]!), method: 'unique-name' });
+    const before = left[0]!, after = right[0]!;
+    const score = similarity(before, after);
+    if (score < minSimilarity) continue;
+    accept({ before, after, score, method: 'unique-name' });
   }
 
   const candidates: Candidate[] = [];
@@ -315,7 +318,13 @@ export function diffPrograms(input: { before: ProgramIr; after: ProgramIr; optio
     candidates.push(...top);
   }
   candidates.sort((a, b) => b.score - a.score || a.before.fn.id.localeCompare(b.before.fn.id) || a.after.fn.id.localeCompare(b.after.fn.id));
-  for (const candidate of candidates) accept(candidate);
+  const bestAfter = new Map<string, Candidate>();
+  for (const candidate of candidates) if (!bestAfter.has(candidate.after.fn.id)) bestAfter.set(candidate.after.fn.id, candidate);
+  const mutual = candidates.filter(candidate => bestAfter.get(candidate.after.fn.id) === candidate);
+  const bestBefore = new Map<string, Candidate>();
+  for (const candidate of mutual) if (!bestBefore.has(candidate.before.fn.id)) bestBefore.set(candidate.before.fn.id, candidate);
+  for (const candidate of mutual) if (bestBefore.get(candidate.before.fn.id) === candidate) accept(candidate);
+  if (mutual.length < candidates.length) limitations.push('Ambiguous greedy similarity assignments were left unmatched rather than forcing a one-to-one mapping');
 
   matches.sort((a, b) => a.beforeName.localeCompare(b.beforeName) || a.beforeId.localeCompare(b.beforeId));
   const unboundMatches = matches.filter(match => match.beforeEvidenceIds.length === 0 || match.afterEvidenceIds.length === 0);

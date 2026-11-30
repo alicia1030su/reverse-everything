@@ -150,6 +150,15 @@ describe('Autopilot API contract and safety', () => {
     expect((await app.inject({ method: 'GET', url: `/api/autopilot/tasks/${current.id}/artifacts/missing.md`, headers: auth })).statusCode).toBe(404);
   });
 
+  it('redacts absolute paths from messages, artifact metadata and SSE payloads', async () => {
+    const { app, current, engine } = await setup();
+    engine.messages.mockReturnValueOnce([{ id: 1, taskId: current.id, role: 'assistant', content: `failed at ${path.join(process.cwd(), 'private', 'input.bin')}`, metadata: {}, createdAt: new Date().toISOString() }]);
+    const messages = await app.inject({ method: 'GET', url: `/api/autopilot/tasks/${current.id}/messages`, headers: auth });
+    expect(messages.json().items[0].content).toBe('failed at input.bin');
+    const artifacts = await app.inject({ method: 'GET', url: `/api/autopilot/tasks/${current.id}/artifacts`, headers: auth });
+    expect(artifacts.json().every((item: { path: string }) => !path.isAbsolute(item.path))).toBe(true);
+  });
+
   it('maps AutopilotError status and code without leaking internal failures', async () => {
     const { app, current, engine } = await setup();
     engine.cancel.mockRejectedValueOnce(new AutopilotError('Cannot cancel in current state', 'INVALID_STATE', 409));

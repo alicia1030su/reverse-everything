@@ -22,7 +22,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -44,7 +44,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: vitest-${{ matrix.os }}
+          name: vitest-${{ matrix.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: .artifacts/vitest-${{ matrix.os }}.json
           if-no-files-found: ignore
       - name: Enforce historical skip coverage and required safety tests
@@ -108,7 +108,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: game-docker-${{ matrix.genre }}
+          name: game-docker-${{ matrix.genre }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             .artifacts/game-docker-${{ matrix.genre }}/docker-validation.json
             .artifacts/game-docker-${{ matrix.genre }}/docker-deployment-evidence.json

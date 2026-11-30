@@ -93,6 +93,27 @@ describe('desktop real process metrics', () => {
     expect(snapshot.processes.find(process => process.pid === 201)).toMatchObject({ rssMB: 10, cpuSeconds: 1, source: 'api-resource-snapshot' });
   });
 
+  it('includes sidecar CPU deltas in total CPU and pressure without double counting', () => {
+    let at = 1_700_000_000_000;
+    let sidecarTick = 0;
+    const metrics = collector({ now: () => at });
+    metrics.collect('startup', sidecars());
+    at += 5_000;
+    sidecarTick = 4;
+    const snapshot = metrics.collect('periodic', sidecars().map(sidecar => ({
+      ...sidecar,
+      snapshot: {
+        ...sidecar.snapshot,
+        processes: sidecar.snapshot?.processes?.map(process => ({ ...process, cpuSeconds: (process.cpuSeconds ?? 0) + sidecarTick })),
+      },
+    })));
+    expect(snapshot.cpuPercent).toBe(120);
+    expect(snapshot.pressure).toBe('danger');
+    expect(snapshot.processes.find(process => process.pid === 200)?.cpuPercent).toBe(40);
+    expect(snapshot.processes.find(process => process.pid === 201)?.cpuPercent).toBe(40);
+    expect(snapshot.processes.find(process => process.pid === 300)?.cpuPercent).toBe(40);
+  });
+
   it('uses real Node self metrics when the Browser metric is missing and discloses unavailable sidecars', () => {
     const cpuUsage = vi.fn()
       .mockReturnValueOnce({ user: 1_000_000, system: 0 })

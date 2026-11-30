@@ -48,7 +48,7 @@ export async function startTronServer(options = {}) {
   try {
     const saved = JSON.parse(await readFile(stateFile, 'utf8'));
     for (const raw of saved.rooms ?? []) {
-      const room = { id: raw.id, state: raw.state, players: new Map(), trails: new Map(Object.entries(raw.trails ?? {})), reconnectDeadline: raw.state === 'playing' ? Date.now() + reconnectGraceMs : undefined };
+      const room = { id: raw.id, state: raw.state, players: new Map(), trails: new Map(Object.entries(raw.trails ?? {})), reconnectDeadline: raw.state === 'playing' ? (Number.isFinite(raw.reconnectDeadline) ? raw.reconnectDeadline : Date.now() + reconnectGraceMs) : undefined };
       for (const player of raw.players ?? []) room.players.set(player.id, { ...player, connected: false, socketId: undefined });
       rooms.set(room.id, room);
     }
@@ -193,7 +193,7 @@ export async function startTronServer(options = {}) {
     }
   }
   async function persist() {
-    const payload = JSON.stringify({ rooms: [...rooms.values()].map(room => ({ id: room.id, state: room.state, players: [...room.players.values()].map(({ socketId, ...player }) => player), trails: Object.fromEntries(room.trails) })) }, null, 2);
+    const payload = JSON.stringify({ rooms: [...rooms.values()].map(room => ({ id: room.id, state: room.state, players: [...room.players.values()].map(({ socketId, ...player }) => player), trails: Object.fromEntries(room.trails), ...(room.reconnectDeadline !== undefined ? { reconnectDeadline: room.reconnectDeadline } : {}) })) }, null, 2);
     const temp = `${stateFile}.${process.pid}.tmp`;
     await writeFile(temp, payload, { mode: 0o600 }); await rename(temp, stateFile); dirty = false;
   }

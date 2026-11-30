@@ -1,0 +1,51 @@
+name: Experiment V010 Real Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'packages/experiments/**'
+      - 'packages/dynamic-analysis/**'
+      - 'packages/symbolic-execution/**'
+      - 'scripts/verify-experiment-engine.mjs'
+      - 'tests/unit/experiments.test.ts'
+      - '.github/workflows/experiment-v010.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install native toolchain and pinned symbolic solver
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc binutils gdb
+          python3 -m pip install --disable-pip-version-check angr==9.2.160 pycparser==2.23 z3-solver==4.13.0.0 bitstring==4.4.0
+      - run: npm ci --no-audit --no-fund
+      - name: Build experiment engine and real runners
+        run: npm run build -w @reverse/experiments
+      - name: Verify dynamic, symbolic and falsification cases
+        run: node scripts/verify-experiment-engine.mjs --output artifacts/experiment-v010/experiment-engine.json
+        env:
+          RE_EXPERIMENT_SANDBOX: github-hosted-runner
+      - name: Upload experiment evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: experiment-v010-${{ github.run_id }}-${{ github.run_attempt }}
+          path: artifacts/experiment-v010
+          if-no-files-found: warn
+          retention-days: 14
