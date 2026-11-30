@@ -26,7 +26,7 @@ describe('historical skip coverage gate', () => {
     const files = ['.github/workflows/ci.yml', '.github/workflows/android-v004.yml', '.github/workflows/ghidra-v004.yml'];
     const workflows = Object.fromEntries(await Promise.all(files.map(async file => [file, await readFile(path.join(root, file), 'utf8')])));
     expect(verifySkipCoverageWorkflows(workflows)).toEqual([]);
-    expect(verifySkipCoverageWorkflows({ ...workflows, '.github/workflows/ci.yml': workflows['.github/workflows/ci.yml'].replace('os: [ubuntu-latest, windows-latest, macos-latest]', 'os: [ubuntu-latest]') }).join('\n')).toMatch(/Skip coverage gate is missing/);
+    expect(verifySkipCoverageWorkflows({ ...workflows, '.github/workflows/ci.yml': workflows['.github/workflows/ci.yml'].replace('os: [ubuntu-latest, windows-latest]', 'os: [ubuntu-latest]') }).join('\n')).toMatch(/Skip coverage gate is missing/);
     expect(verifySkipCoverageWorkflows({ ...workflows, '.github/workflows/android-v004.yml': workflows['.github/workflows/android-v004.yml'].replace('RE_RUN_ANDROID_REAL: 1', 'RE_RUN_ANDROID_REAL: 0') }).join('\n')).toMatch(/android-v004/);
   });
 
