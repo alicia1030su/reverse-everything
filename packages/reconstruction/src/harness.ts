@@ -34,8 +34,7 @@ int main(int argc, char **argv) {
 }`;
 
 export function encodeVector(input: Uint8Array, outputCapacity: number): Buffer {
-  const header = Buffer.alloc(16);
-  header.writeBigUInt64LE(BigInt(input.length), 0);
-  header.writeBigUInt64LE(BigInt(outputCapacity), 8);
-  return Buffer.concat([header, input]);
+  const inputHeader = Buffer.alloc(8); inputHeader.writeBigUInt64LE(BigInt(input.length), 0);
+  const outputHeader = Buffer.alloc(8); outputHeader.writeBigUInt64LE(BigInt(outputCapacity), 0);
+  return Buffer.concat([inputHeader, input, outputHeader]);
 }
