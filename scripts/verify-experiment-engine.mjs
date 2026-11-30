@@ -72,10 +72,10 @@ try {
       ? { verdict: 'REFUTED', rationale: 'Observed stdout contradicts the predicted value.', evidenceIds: [`experiment:${experiment.id}`], confidence: 0.99 }
       : { verdict: 'INCONCLUSIVE', rationale: 'No decisive stdout observation.', evidenceIds: [], confidence: 0.2 };
   });
-  const incrementHypothesis = makeHypothesis('increment', 'The increment fixture maps input byte 0x04 to output byte 0x05.');
+  const incrementHypothesis = makeHypothesis('increment', 'The increment fixture maps ASCII input 4 to ASCII output 5.');
   const incrementExperiment = engine.plan({
     hypothesisId: incrementHypothesis.id, kind: 'symbolic:solve', programIrSha256: sha256(JSON.stringify(incrementIr)), inputSampleSha256: await fileSha256(incrementBinary),
-    input: { binaryPath: incrementBinary, target: { function: 'increment', expectedOutput: '5' }, input: { source: 'stdin', sizeBytes: 1, inputBytes: '04' }, maxPaths: 8, maxStates: 2000 },
+    input: { binaryPath: incrementBinary, target: { function: 'increment', expectedOutput: '5' }, input: { source: 'stdin', sizeBytes: 1, inputBytes: '34' }, maxPaths: 8, maxStates: 2000 },
     environment, budget: { timeoutMs: 60_000, maxOutputBytes: 8 * 1024 * 1024 }, sandbox: { status: 'enclosed', mechanism: sandboxMechanism },
   });
   const incrementResult = await engine.run(incrementExperiment.id, (_hypothesis, experiment) => {
