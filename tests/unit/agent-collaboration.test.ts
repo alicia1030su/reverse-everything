@@ -9,7 +9,7 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
 
 function result(action: AgentAction): ModelResult {
-  return { content: JSON.stringify(action), parsed: action, providerId: 'mock-provider', model: 'mock-model', usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 }, costUsd: 0, attempts: 1, requestId: 'mock-request', finishReason: 'stop', usageSource: 'provider', responseSha256: 'a'.repeat(64), refusal: false };
+  return { content: JSON.stringify(action), parsed: action, providerId: 'mock-provider', model: 'mock-model', usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 }, costUsd: 0, attempts: 1, requestId: 'mock-request', finishReason: 'stop', usageSource: 'provider', responseSha256: 'a'.repeat(64), refusal: false, rawResponse: JSON.stringify(action) };
 }
 function port(actions: Record<string, AgentAction | Error>): AgentCompletionPort {
   return { complete: async (request: ModelRequest) => {

@@ -62,7 +62,7 @@
 - 验收：真实模型五角色完整运行；已知缺陷检出率 ≥ 90%；越权调用为 0；检查点崩溃可恢复。
 - 当前实现：Schema 9 持久化 session/run/tool-call/review、blackboard revision CAS、模型预算预留与结算、租约 heartbeat/fencing、五角色有界状态机与独立 Reviewer。
 - 安全收口：远程模型需项目级 `remoteAiAllowed + network-access`；Wave 5 仅开放只读工具，拒绝模型覆盖 projectId；ACCEPT 必须引用当前 blackboard 证据，REJECT 必须给出 findings；最终完成必须存在针对最新 producer 的独立 review。
-- 独立复审发现的 8 个 P1 已修复并加入反例，复审 P0=0/P1=0。真实远程五角色运行仍缺 API Key，保持 `BLOCKED/MISSING_API_KEY`，不得以 mock 替代。
+- 独立复审发现的 8 个 P1 已修复并加入反例，复审 P0=0/P1=0。Repository Secret `OPENAI_API_KEY` 与 Variables `REAL_MODEL_BASE_URL` / `REAL_MODEL_NAME` 已确认存在；真实远程五角色运行仍待端到端验收，不得以 mock 替代。
 
 ## Wave 6：兼容性与发布证据矩阵
 
@@ -72,6 +72,15 @@
 - 验收：每个 `VERIFIED` 声明必须绑定客户端版本、哈希、授权、步骤和原始证据。
 - 当前实现：版本化 JSON 矩阵、独立语义/哈希验证器、只读 `/api/compatibility` 与 capabilities 摘要；Ubuntu/Windows 保持全量测试，macOS 运行 build/typecheck/lint/docs 与兼容性/Program IR smoke。macOS 全量套件存在 `/var` 符号链接、Node permission model 与进程组清理差异，尚未达到全量通过，矩阵保持 `BLOCKED`。
 - 当前矩阵不虚标 `VERIFIED`：Windows/Ubuntu/开源客户端为 `UNVERIFIED`，macOS/物理设备/商业客户端为 `BLOCKED`；签名验证器缺证据时保持 `status=null`，不伪装 `UNSIGNED`。
+
+## Wave 7：独立函数重建引擎 V2（开发中）
+
+- 新增 `@reverse/reconstruction` 与 `npm run reconstruct:function`，将原 blind 脚本升级为函数契约→静态证据→独立源码→隔离编译→隐藏向量差分→自动修复→不可变证据→工程导出流程。
+- 契约绑定符号、C 签名、参数方向、输出容量、已观察行为与外部依赖；模型只接收公开契约和 Program IR v2 语义，不接收 verifier adapter 或隐藏向量。
+- 差分验证比较实际输出字节，并检测输入被修改、输出 canary 越界、协议错误和跨调用状态；基础设施失败与行为失败分类，编译诊断可反馈，行为失败只给通用重试。
+- 关键 P-Code、间接调用、调用副作用或 ABI 未知时 fail-closed；结果最高声明 `SAMPLE_EQUIVALENT`，不宣称完整行为等价。
+- 每轮候选、prompt、构建日志、模型证据与 `.so` 哈希独立保存；通过后导出 CMake 源码/测试工程。
+- 当前验证：契约与证据单测通过；Linux bubblewrap 真实编译/差分集成测试进入 CI。Windows 无 bubblewrap 时明确返回 `BLOCKED`。
 
 ## 发布门禁
 

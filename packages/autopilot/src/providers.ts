@@ -43,7 +43,7 @@ export interface ModelRequest {
 export interface ModelResult {
   content:string; parsed?:unknown; providerId:string; model:string; usage:ModelUsage;
   costUsd:number; attempts:number; requestId?:string; finishReason?:string;
-  usageSource:'provider'|'estimated'; responseSha256:string; refusal:boolean;
+  usageSource:'provider'|'estimated'; responseSha256:string; refusal:boolean; rawResponse:string;
 }
 export interface ProviderPublicView extends Omit<ProviderProfile,'apiKeyRef'> {
   apiKeyRef?:string; hasApiKey:boolean;
@@ -320,7 +320,7 @@ export class ModelProviderService {
         if(usage.totalTokens>maxTokens&&payload.promptTokens+maxTokens>profile.limits.maxTokensPerTask)throw new ModelProviderError('Task token budget exceeded','TOKEN_BUDGET_EXCEEDED');
         const parsed=request.schema?parseStructuredContent(content,request.schema):undefined;
         const costUsd=this.settle(taskId,profile,reserved,usage);
-        return {content,...(request.schema?{parsed}:{}),providerId:profile.id,model:profile.model,usage,costUsd,attempts:attempt+1,...(payload.requestId?{requestId:payload.requestId}:{}),...(payload.finishReason?{finishReason:payload.finishReason}:{}),usageSource:payload.usageSource,responseSha256:payload.responseSha256,refusal:payload.refusal};
+        return {content,...(request.schema?{parsed}:{}),providerId:profile.id,model:profile.model,usage,costUsd,attempts:attempt+1,...(payload.requestId?{requestId:payload.requestId}:{}),...(payload.finishReason?{finishReason:payload.finishReason}:{}),usageSource:payload.usageSource,responseSha256:payload.responseSha256,refusal:payload.refusal,rawResponse:payload.rawResponse};
       }catch(error){lastError=safeError(error);if(!lastError.retryable||attempt===profile.limits.retries)break;}
     }
     this.release(taskId,reserved);
@@ -357,7 +357,7 @@ export class ModelProviderService {
       throw new ModelProviderError(redact(error instanceof Error?error.message:'Network error',[apiKey]),'NETWORK_ERROR',true);
     }finally{clearTimeout(timer);signal?.removeEventListener('abort',abort);}
   }
-  private async parseResponse(response:HttpLikeResponse,estimatedInputTokens:number,maxTokens:number):Promise<{content:string;promptTokens:number;completionTokens:number;requestId?:string;finishReason?:string;usageSource:'provider'|'estimated';responseSha256:string;refusal:boolean}>{
+  private async parseResponse(response:HttpLikeResponse,estimatedInputTokens:number,maxTokens:number):Promise<{content:string;promptTokens:number;completionTokens:number;requestId?:string;finishReason?:string;usageSource:'provider'|'estimated';responseSha256:string;refusal:boolean;rawResponse:string}>{
     const text=await response.text();
     let payload:unknown;
     try{payload=JSON.parse(text);}catch{throw new ModelProviderError('Provider returned non-JSON response','INVALID_RESPONSE',true);}
@@ -379,7 +379,7 @@ export class ModelProviderService {
     const promptTokens=tokenCount(usage?.prompt_tokens!==undefined?usage.prompt_tokens:usage?.input_tokens,estimatedInputTokens);
     const completionTokens=tokenCount(usage?.completion_tokens!==undefined?usage.completion_tokens:usage?.output_tokens,maxTokens);
     if(!Number.isSafeInteger(promptTokens+completionTokens))throw new ModelProviderError('Invalid token usage','INVALID_RESPONSE');
-    return {content,promptTokens,completionTokens,...(requestId?{requestId}:{}),...(finishReason?{finishReason}:{}),usageSource:usage?'provider':'estimated',responseSha256:createHash('sha256').update(text).digest('hex'),refusal};
+    return {content,promptTokens,completionTokens,...(requestId?{requestId}:{}),...(finishReason?{finishReason}:{}),usageSource:usage?'provider':'estimated',responseSha256:createHash('sha256').update(text).digest('hex'),refusal,rawResponse:text};
   }
 
   /** Actively probes chat, streaming, tool calling and structured output; only successes are marked true. */
