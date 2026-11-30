@@ -70,6 +70,8 @@
 - 增加 macOS CI；准确区分 `SIGNED_AND_VALID / UNSIGNED / INVALID`。
 - 物理设备默认只读，未授权保持 `BLOCKED`；商业客户端兼容不得从开源客户端外推。
 - 验收：每个 `VERIFIED` 声明必须绑定客户端版本、哈希、授权、步骤和原始证据。
+- 当前实现：版本化 JSON 矩阵、独立语义/哈希验证器、只读 `/api/compatibility` 与 capabilities 摘要；CI 增加 macOS，skip coverage 支持三平台。
+- 当前矩阵不虚标 `VERIFIED`：Windows/Ubuntu/开源客户端为 `UNVERIFIED`，macOS/物理设备/商业客户端为 `BLOCKED`；签名验证器缺证据时保持 `status=null`，不伪装 `UNSIGNED`。
 
 ## 发布门禁
 
