@@ -89,9 +89,9 @@ try {
     status: 'PASSED',
     realTools: { dynamic: 'GDB/MI', symbolic: 'angr/Z3', binaryDiff: '@reverse/binary-diff' },
     cases: {
-      constantSupported: { experimentStatus: constantResult.status, hypothesisStatus: engine.getHypothesis(constantHypothesis.id)?.status, outputSha256: constantResult.outputSha256 },
-      constantRefuted: { experimentStatus: falseResult.status, hypothesisStatus: engine.getHypothesis(falseHypothesis.id)?.status, outputSha256: falseResult.outputSha256 },
-      incrementSymbolic: { experimentStatus: incrementResult.status, hypothesisStatus: engine.getHypothesis(incrementHypothesis.id)?.status, outputSha256: incrementResult.outputSha256 },
+      constantSupported: { experimentStatus: constantResult.status, hypothesisStatus: engine.getHypothesis(constantHypothesis.id)?.status, outputSha256: constantResult.outputSha256, incompleteReason: constantResult.incompleteReason, error: constantResult.error, result: constantResult.result },
+      constantRefuted: { experimentStatus: falseResult.status, hypothesisStatus: engine.getHypothesis(falseHypothesis.id)?.status, outputSha256: falseResult.outputSha256, incompleteReason: falseResult.incompleteReason, error: falseResult.error, result: falseResult.result },
+      incrementSymbolic: { experimentStatus: incrementResult.status, hypothesisStatus: engine.getHypothesis(incrementHypothesis.id)?.status, outputSha256: incrementResult.outputSha256, incompleteReason: incrementResult.incompleteReason, error: incrementResult.error, result: incrementResult.result },
     },
   };
   if (report.cases.constantSupported.hypothesisStatus !== 'SUPPORTED' || report.cases.constantRefuted.hypothesisStatus !== 'REFUTED' || report.cases.incrementSymbolic.hypothesisStatus !== 'SUPPORTED') report.status = 'FAILED';

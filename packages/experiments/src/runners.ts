@@ -23,6 +23,11 @@ function summary(value: unknown): JsonObject {
   return value as JsonObject;
 }
 
+function outputText(event: { data?: unknown }): string {
+  const data = event.data as { text?: unknown } | undefined;
+  return typeof data?.text === 'string' ? data.text : '';
+}
+
 export class DynamicTraceRunner implements ExperimentRunner {
   readonly kind = 'dynamic:trace' as const;
   readonly name = '@reverse/dynamic-analysis';
@@ -42,9 +47,10 @@ export class DynamicTraceRunner implements ExperimentRunner {
       ...(breakpoints !== undefined ? { breakpoints } : {}),
     };
     const result = await this.engine.analyze(request, { signal: context.signal });
+    const stdout = result.events.filter(event => event.type === 'output').map(outputText).join('').slice(0, 4096);
     return {
       rawOutput: JSON.stringify(result),
-      result: summary({ status: result.status, eventCount: result.events.length, threadCount: result.threads.length, moduleCount: result.modules.length, outputBytes: result.outputBytes, truncated: result.truncated, limitations: result.limitations, provenance: result.provenance }),
+      result: summary({ status: result.status, eventCount: result.events.length, threadCount: result.threads.length, moduleCount: result.modules.length, outputBytes: result.outputBytes, truncated: result.truncated, stdout, limitations: result.limitations, provenance: result.provenance }),
       ...(result.provenance.binarySha256 ? { inputSha256: result.provenance.binarySha256 } : {}),
       ...(result.status !== 'completed' ? { incompleteReason: result.error ?? `Dynamic analysis ended with status ${result.status}` } : {}),
     };
@@ -74,7 +80,7 @@ export class SymbolicSolveRunner implements ExperimentRunner {
     const result = await this.engine.analyze(request, context.signal);
     return {
       rawOutput: JSON.stringify(result),
-      result: summary({ status: result.status, partialReasons: result.partialReasons ?? [], paths: result.paths.length, solvedInputs: result.solvedInputs.length, stats: result.stats, limitations: result.limitations, provenance: result.provenance }),
+      result: summary({ status: result.status, partialReasons: result.partialReasons ?? [], paths: result.paths.length, solvedInputs: result.solvedInputs.length, witnesses: result.solvedInputs.slice(0, 32).map(input => ({ pathId: input.pathId, inputHex: input.inputHex, verified: input.execution.verified, stdout: input.execution.stdout.slice(0, 4096), stderr: input.execution.stderr.slice(0, 4096), exitCode: input.execution.exitCode })), stats: result.stats, limitations: result.limitations, provenance: result.provenance }),
       ...(result.provenance.binarySha256 && result.provenance.binarySha256 !== '0'.repeat(64) ? { inputSha256: result.provenance.binarySha256 } : {}),
       ...(result.status !== 'completed' ? { incompleteReason: result.error ?? `Symbolic analysis ended with status ${result.status}` } : {}),
     };
