@@ -17,7 +17,7 @@ describe('historical skip coverage gate', () => {
     expect(HISTORICAL_SKIP_COVERAGE.filter(item => item.target === 'ubuntu')).toHaveLength(6);
     expect(HISTORICAL_SKIP_COVERAGE.filter(item => item.target === 'windows')).toHaveLength(1);
     expect(HISTORICAL_SKIP_COVERAGE.filter(item => item.target === 'android' || item.target === 'ghidra')).toHaveLength(2);
-    expect(REQUIRED_SAFETY_TESTS).toHaveLength(7);
+    expect(REQUIRED_SAFETY_TESTS).toHaveLength(12);
     expect(HISTORICAL_SKIP_COVERAGE.find(item => item.name === 'rejects symbolic links in JADX output without following them')).toMatchObject({ target: 'ubuntu', required: true });
   });
 
@@ -41,12 +41,19 @@ describe('historical skip coverage gate', () => {
     const required = REQUIRED_SAFETY_TESTS.find(item => item.target === 'windows')!;
     expect(verifySkipCoverageReport(report([{ ...required, status: 'passed' }]), 'windows-latest')).toEqual([]);
     expect(verifySkipCoverageReport(report([{ ...required, status: 'skipped' }]), 'windows-latest').join('\n')).toMatch(/not skip/);
-    expect(verifySkipCoverageReport(report([]), 'windows-latest').join('\n')).toMatch(/not skip/);
+    expect(verifySkipCoverageReport(report([]), 'windows-latest').join('\n')).toMatch(/non-empty/);
+  });
+
+  it('requires the mapped POSIX safety tests on macOS', () => {
+    const tests = REQUIRED_SAFETY_TESTS.filter(item => item.target === 'macos').map(item => ({ file: item.file, name: item.name, status: 'passed' }));
+    expect(verifySkipCoverageReport(report(tests), 'macos-latest')).toEqual([]);
+    expect(verifySkipCoverageReport(report(tests.slice(1)), 'macos-latest').join('\n')).toMatch(/must pass exactly once, not skip/);
   });
 
   it('rejects missing reports, invalid platforms and duplicate passing records', () => {
-    expect(verifySkipCoverageReport(null, 'ubuntu-latest')).toEqual(['Vitest JSON report must contain testResults']);
-    expect(verifySkipCoverageReport(report([]), 'darwin')).toEqual(['--platform must be ubuntu-latest or windows-latest']);
+    expect(verifySkipCoverageReport(null, 'ubuntu-latest')).toEqual(['Vitest JSON report must contain a non-empty testResults array']);
+    expect(verifySkipCoverageReport(report([]), 'macos-latest')).toEqual(['Vitest JSON report must contain a non-empty testResults array']);
+    expect(verifySkipCoverageReport(report([]), 'darwin')).toEqual(['--platform must be ubuntu-latest, windows-latest or macos-latest']);
     const required = REQUIRED_SAFETY_TESTS.find(item => item.target === 'windows')!;
     expect(verifySkipCoverageReport(report([{ ...required, status: 'passed' }, { ...required, status: 'passed' }]), 'windows-latest').join('\n')).toMatch(/exactly once/);
   });

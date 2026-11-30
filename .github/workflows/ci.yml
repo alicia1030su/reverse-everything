@@ -58,6 +58,22 @@ jobs:
       - run: npm run test:e2e
       - name: Require real original-client game compatibility evidence
         run: node --input-type=module -e "import {readFile} from 'node:fs/promises';for(const name of ['pixelknight','tron']){const value=JSON.parse(await readFile('artifacts/v007-game-compat/'+name+'.json','utf8'));if(value.evidenceStatus!=='VERIFIED'||value.originalClient!==true)throw new Error(name+' evidence missing')}"
+  macos-smoke:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint -- --quiet
+      - run: npm run docs:check
+      - name: Run macOS compatibility and evidence smoke tests
+        run: npx vitest run tests/unit/compatibility-matrix.test.ts tests/integration/compatibility-api.test.ts tests/unit/program-ir.test.ts --reporter=verbose
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 25

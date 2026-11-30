@@ -10,7 +10,7 @@ export const REQUIRED_PUSH_WORKFLOWS = Object.freeze([
   'Binary Diff V009 Real Verification',
 ]);
 
-export const WORKFLOW_DISPATCH_RELEASES = Object.freeze(['Release v007', 'Release v008', 'Release v009']);
+export const WORKFLOW_DISPATCH_RELEASES = Object.freeze(['Release v007', 'Release v008', 'Release v009', 'Release v010']);
 const workflowDispatchReleases = new Set(WORKFLOW_DISPATCH_RELEASES);
 
 export function requiredReleaseWorkflows(currentWorkflow) {

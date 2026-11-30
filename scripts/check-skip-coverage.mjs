@@ -14,7 +14,14 @@ export const HISTORICAL_SKIP_COVERAGE = Object.freeze([
   { file: 'tests/integration/api-safety.test.ts', name: 'never serves an artifact path that was replaced with a symbolic link', target: 'ubuntu', required: true },
 ]);
 
-export const REQUIRED_SAFETY_TESTS = Object.freeze(HISTORICAL_SKIP_COVERAGE.filter(item => item.required).map(({ file, name, target }) => ({ file, name, target })));
+export const MACOS_SAFETY_TESTS = Object.freeze([
+  { file: 'tests/unit/deep-adapters.test.ts', name: 'rejects symbolic links in JADX output without following them', target: 'macos' },
+  { file: 'tests/unit/artifact-read-safety.test.ts', name: 'rejects symbolic links without reading their target', target: 'macos' },
+  { file: 'tests/unit/upload-read-safety.test.ts', name: 'rejects a symbolic-link upload instead of following it', target: 'macos' },
+  { file: 'tests/integration/api-safety.test.ts', name: 'refuses project deletion through a linked parent component', target: 'macos' },
+  { file: 'tests/integration/api-safety.test.ts', name: 'never serves an artifact path that was replaced with a symbolic link', target: 'macos' },
+]);
+export const REQUIRED_SAFETY_TESTS = Object.freeze([...HISTORICAL_SKIP_COVERAGE.filter(item => item.required), ...MACOS_SAFETY_TESTS].map(({ file, name, target }) => ({ file, name, target })));
 
 export function verifySkipCoverageWorkflows(workflows) {
   const errors = [];
@@ -42,9 +49,9 @@ export function verifySkipCoverageWorkflows(workflows) {
 }
 
 export function verifySkipCoverageReport(report, platform) {
-  if (platform !== 'ubuntu-latest' && platform !== 'windows-latest') return ['--platform must be ubuntu-latest or windows-latest'];
-  if (!report || !Array.isArray(report.testResults)) return ['Vitest JSON report must contain testResults'];
-  const target = platform === 'ubuntu-latest' ? 'ubuntu' : 'windows';
+  if (!['ubuntu-latest','windows-latest','macos-latest'].includes(platform)) return ['--platform must be ubuntu-latest, windows-latest or macos-latest'];
+  if (!report || !Array.isArray(report.testResults) || report.testResults.length === 0) return ['Vitest JSON report must contain a non-empty testResults array'];
+  const target = platform === 'ubuntu-latest' ? 'ubuntu' : platform === 'windows-latest' ? 'windows' : 'macos';
   const assertions = report.testResults.flatMap(file => (file.assertionResults ?? []).map(test => ({ ...test, file: file.name })));
   const errors = [];
   for (const required of REQUIRED_SAFETY_TESTS.filter(item => item.target === target)) {
@@ -61,7 +68,7 @@ function argument(name) {
 
 async function main() {
   if (process.argv.includes('--help')) {
-    console.log('Usage: node scripts/check-skip-coverage.mjs [--platform <ubuntu-latest|windows-latest> --report <vitest.json>]');
+    console.log('Usage: node scripts/check-skip-coverage.mjs [--platform <ubuntu-latest|windows-latest|macos-latest> --report <vitest.json>]');
     return;
   }
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

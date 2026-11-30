@@ -1,0 +1,139 @@
+name: Release v010
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish only after the compatibility gate and candidate asset verification pass
+        required: false
+        default: false
+        type: boolean
+      confirmation:
+        description: Type PUBLISH v0.0.10 to authorize the annotated tag and release
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+  checks: read
+  actions: read
+
+concurrency:
+  group: release-v010-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  freeze:
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.meta.outputs.commit }}
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: main, fetch-depth: 0, persist-credentials: false }
+      - id: meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+        run: |
+          set -euo pipefail
+          test -z "$(git status --porcelain)"
+          commit="$(git rev-parse HEAD)"
+          git fetch origin main
+          test "$commit" = "$(git rev-parse origin/main)"
+          version="$(node scripts/release-atomic.mjs version --root .)"
+          test "$version" = "0.0.10"
+          node scripts/verify-release-workflows.mjs --repo "$GITHUB_REPOSITORY" --commit "$commit" --branch main --current-workflow "$WORKFLOW_NAME" --current-run-id "$GITHUB_RUN_ID"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  compatibility:
+    needs: freeze
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: ${{ needs.freeze.outputs.commit }}, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - run: npm run build -w @reverse/contracts
+      - name: Enforce candidate-bound three-platform evidence
+        env:
+          EXPECTED_COMMIT: ${{ needs.freeze.outputs.commit }}
+        run: node scripts/compatibility-matrix.mjs check-release docs/api/compatibility-v0.0.10.json --commit "$EXPECTED_COMMIT" --evidence-root artifacts/compatibility
+
+  candidate:
+    needs: [freeze, compatibility]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: ${{ needs.freeze.outputs.commit }}, persist-credentials: false }
+      - uses: actions/setup-node@v7
+        with: { node-version: 22 }
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: npm run typecheck
+      - run: npm run lint -- --quiet
+      - run: npm test
+      - run: npm run docs:check
+      - run: node scripts/check-skip-coverage.mjs
+      - run: node scripts/package-cli.mjs
+      - run: node scripts/package-server.mjs
+      - run: node scripts/package-skill.mjs
+      - run: node scripts/generate-openapi.mjs
+      - name: Assemble candidate release assets
+        shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ needs.freeze.outputs.commit }}
+          EXPECTED_VERSION: ${{ needs.freeze.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          version="$EXPECTED_VERSION"
+          mkdir -p dist/release
+          cp "docs/api/compatibility-v$version.json" dist/release/
+          cp "docs/api/openapi-v$version.json" dist/release/
+          cp dist/release/*.tgz dist/release/
+          cp dist/release/*.zip dist/release/ 2>/dev/null || true
+          tar -czf dist/release/compatibility-evidence.tar.gz artifacts/compatibility
+          cd dist/release
+          sha256sum * > SHA256SUMS.txt
+          test -s SHA256SUMS.txt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: v010-candidate
+          if-no-files-found: error
+          path: dist/release/*
+
+  publish:
+    needs: [freeze, compatibility, candidate]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with: { ref: ${{ needs.freeze.outputs.commit }}, fetch-depth: 0, persist-credentials: true }
+      - uses: actions/download-artifact@v7
+        with: { name: v010-candidate, path: dist/release }
+      - name: Verify assets and create annotated release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_COMMIT: ${{ needs.freeze.outputs.commit }}
+          EXPECTED_TAG: ${{ needs.freeze.outputs.tag }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          set -euo pipefail
+          test "$CONFIRMATION" = "PUBLISH $EXPECTED_TAG"
+          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
+          cd dist/release
+          sha256sum -c SHA256SUMS.txt
+          cd ../..
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$EXPECTED_TAG" "$EXPECTED_COMMIT" -m "Reverse Everything $EXPECTED_TAG"
+          git push origin "$EXPECTED_TAG"
+          gh release create "$EXPECTED_TAG" dist/release/* --target "$EXPECTED_COMMIT" --title "Reverse Everything $EXPECTED_TAG" --notes "Published after candidate-bound compatibility evidence and asset verification."

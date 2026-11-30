@@ -27,6 +27,8 @@ extraResources:
     to: scripts/start.mjs
   - from: ../../docs/api
     to: docs/api
+  - from: ../../artifacts/compatibility
+    to: artifacts/compatibility
   - from: ../../LICENSE
     to: LICENSE
   - from: ../../NOTICE

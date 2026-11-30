@@ -1,0 +1,17 @@
+name: Compatibility V010 Release Gate
+
+on:
+  workflow_dispatch:
+
+jobs:
+  compatibility-matrix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --ignore-scripts
+      - run: npm run build -w @reverse/contracts
+      - name: Verify candidate-bound compatibility evidence
+        run: node scripts/compatibility-matrix.mjs check-release docs/api/compatibility-v0.0.10.json --commit "$GITHUB_SHA" --evidence-root artifacts/compatibility
