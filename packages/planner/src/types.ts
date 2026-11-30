@@ -43,7 +43,7 @@ export interface AnalyzerSelection {
   guidance?: AnalyzerInstallGuidance;
 }
 
-export type AuthorizationOperation = 'read-target' | 'execute-analyzer' | 'extract-archive' | 'network-access' | 'device-access';
+export type AuthorizationOperation = 'read-target' | 'execute-analyzer' | 'extract-archive' | 'network-access' | 'device-access' | 'knowledge-write';
 
 export interface AuthorizationScope {
   granted: boolean;

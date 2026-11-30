@@ -1,0 +1,23 @@
+{
+  "name": "@reverse/knowledge",
+  "version": "0.0.9",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@reverse/contracts": "0.0.9",
+    "@reverse/evidence": "0.0.9"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3",
+    "@types/node": "22.18.6"
+  }
+}

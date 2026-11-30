@@ -5,7 +5,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { SCHEMA_VERSION, type BackupInfo, type BackupPreview } from '@reverse/contracts';
 import type { Database } from './database.js';
-import { assertSchema3 } from './migrations.js';
+import { assertKnowledgeSchema, assertSchema3 } from './migrations.js';
 
 export interface BackupVerification { backup: BackupInfo; valid: boolean; issues: string[] }
 export interface BackupEvent { id: number; backupId: string | null; action: string; details: unknown; createdAt: string }
@@ -103,6 +103,7 @@ function inspectDatabase(file: string, ecosystemId: string, integrity: boolean):
     const version = Number((raw.prepare('PRAGMA user_version').get() as {user_version:number}).user_version);
     if (version !== SCHEMA_VERSION) issues.push(`Unrecognized schema version ${version}`);
     try { assertSchema3(raw); } catch (error) { issues.push(error instanceof Error ? error.message : 'Schema integrity check failed'); }
+    try { assertKnowledgeSchema(raw, true); } catch (error) { issues.push(error instanceof Error ? error.message : 'Knowledge schema integrity check failed'); }
     try {
       const row = raw.prepare('SELECT value FROM settings WHERE key=?').get(ECOSYSTEM_SETTING) as {value:string}|undefined;
       if (!row || row.value !== ecosystemId) issues.push('Backup belongs to a different database ecosystem');

@@ -195,6 +195,60 @@ const AUTOPILOT_ARTIFACTS_SCHEMA = `CREATE TABLE IF NOT EXISTS autopilot_artifac
   name TEXT NOT NULL, stored_path TEXT NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL,
   mime TEXT NOT NULL, created_at TEXT NOT NULL, UNIQUE(task_id,name));`;
 
+const KNOWLEDGE_SCHEMA = `CREATE TABLE IF NOT EXISTS knowledge (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  authorization_id TEXT NOT NULL REFERENCES authorization_scopes(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, title TEXT NOT NULL, content TEXT NOT NULL, tags_json TEXT NOT NULL,
+  evidence_ids_json TEXT NOT NULL, evidence_sha256 TEXT NOT NULL, kind_evidence TEXT NOT NULL,
+  content_sha256 TEXT NOT NULL, revision INTEGER NOT NULL, created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL, expires_at TEXT, revoked_at TEXT, deleted_at TEXT, json TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_knowledge_project ON knowledge(project_id,updated_at);
+CREATE INDEX IF NOT EXISTS idx_knowledge_task ON knowledge(source_task_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_fts USING fts5(title,content,tags_json,content='knowledge',content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS knowledge_fts_insert AFTER INSERT ON knowledge BEGIN
+  INSERT INTO knowledge_fts(rowid,title,content,tags_json) VALUES (new.rowid,new.title,new.content,new.tags_json);
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_fts_delete AFTER DELETE ON knowledge BEGIN
+  INSERT INTO knowledge_fts(knowledge_fts,rowid,title,content,tags_json) VALUES ('delete',old.rowid,old.title,old.content,old.tags_json);
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_fts_update AFTER UPDATE OF title,content,tags_json ON knowledge BEGIN
+  INSERT INTO knowledge_fts(knowledge_fts,rowid,title,content,tags_json) VALUES ('delete',old.rowid,old.title,old.content,old.tags_json);
+  INSERT INTO knowledge_fts(rowid,title,content,tags_json) VALUES (new.rowid,new.title,new.content,new.tags_json);
+END;`;
+
+function ensureKnowledgeSchema(raw: DatabaseSync): void {
+  const hadFts = raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='knowledge_fts'").get();
+  const hadTriggers = ['knowledge_fts_insert','knowledge_fts_delete','knowledge_fts_update'].every(name => raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name=?").get(name));
+  raw.exec(KNOWLEDGE_SCHEMA);
+  if (!hadFts || !hadTriggers) raw.exec("INSERT INTO knowledge_fts(knowledge_fts) VALUES('rebuild')");
+}
+
+export function assertKnowledgeSchema(raw: DatabaseSync, deep = false): void {
+  const required: Record<string, string[]> = {
+    knowledge: ['id','project_id','source_task_id','authorization_id','kind','title','content','tags_json','evidence_ids_json','evidence_sha256','kind_evidence','content_sha256','revision','created_at','updated_at','expires_at','revoked_at','deleted_at','json'],
+    knowledge_fts: ['title','content','tags_json'],
+  };
+  for (const [table, columns] of Object.entries(required)) {
+    const present = raw.prepare("SELECT type FROM sqlite_master WHERE name=?").get(table) as {type:string}|undefined;
+    if (!present || present.type !== 'table') throw new Error(`Database schema 8 integrity check failed: missing table ${table}`);
+    const actual = new Set((raw.prepare(`PRAGMA table_info("${table}")`).all() as {name:string}[]).map(column => column.name));
+    const missing = columns.filter(column => !actual.has(column));
+    if (missing.length) throw new Error(`Database schema 8 integrity check failed: missing column(s) ${table}.${missing.join(',')}`);
+  }
+  for (const index of ['idx_knowledge_project','idx_knowledge_task']) {
+    if (!raw.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name=?").get(index)) throw new Error(`Database schema 8 integrity check failed: missing index ${index}`);
+  }
+  for (const trigger of ['knowledge_fts_insert','knowledge_fts_delete','knowledge_fts_update']) {
+    if (!raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger)) throw new Error(`Database schema 8 integrity check failed: missing trigger ${trigger}`);
+  }
+  if (deep) {
+    const knowledgeCount = Number((raw.prepare('SELECT COUNT(*) n FROM knowledge').get() as {n:number}).n);
+    const ftsCount = Number((raw.prepare('SELECT COUNT(*) n FROM knowledge_fts').get() as {n:number}).n);
+    if (knowledgeCount !== ftsCount) throw new Error(`Database schema 8 integrity check failed: knowledge/FTS row count mismatch (${knowledgeCount}/${ftsCount})`);
+  }
+}
+
 function ensureAutopilotArtifacts(raw: DatabaseSync): void {
   raw.exec(AUTOPILOT_ARTIFACTS_SCHEMA);
   raw.exec('CREATE INDEX IF NOT EXISTS idx_autopilot_artifacts_task ON autopilot_artifacts(task_id,name)');
@@ -290,7 +344,9 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
     addColumnIfMissing(raw, 'game_files', 'dev', 'TEXT');
     addColumnIfMissing(raw, 'game_files', 'ino', 'TEXT');
     addColumnIfMissing(raw, 'game_profiles', 'behavior_json', 'TEXT');
+    ensureKnowledgeSchema(raw);
     assertSchema6(raw);
+    assertKnowledgeSchema(raw);
     return {previousVersion,version:SCHEMA_VERSION,applied:[]};
   }
   let backupPath: string | undefined;
@@ -305,7 +361,9 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
     raw.exec('BEGIN IMMEDIATE');
     const actualVersion=Number((raw.prepare('PRAGMA user_version').get() as {user_version:number}).user_version);
     if (actualVersion >= SCHEMA_VERSION) {
+      ensureKnowledgeSchema(raw);
       assertSchema6(raw);
+      assertKnowledgeSchema(raw);
       raw.exec('COMMIT');return {previousVersion,version:SCHEMA_VERSION,...(backupPath?{backupPath}:{}),applied:[]};
     }
     raw.exec(BASE_SCHEMA);
@@ -388,7 +446,13 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
       raw.prepare('INSERT OR REPLACE INTO schema_migrations (version,applied_at,backup_path) VALUES (?,?,?)').run(7,new Date().toISOString(),backupPath??null);
       applied.push(7);
     }
+    if (actualVersion < 8) {
+      ensureKnowledgeSchema(raw);
+      raw.prepare('INSERT OR REPLACE INTO schema_migrations (version,applied_at,backup_path) VALUES (?,?,?)').run(8,new Date().toISOString(),backupPath??null);
+      applied.push(8);
+    }
     assertSchema6(raw);
+    assertKnowledgeSchema(raw);
     raw.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
     raw.exec('COMMIT');
   } catch (error) {

@@ -51,6 +51,9 @@
 - 知识类型：函数语义、协议事实、工具配方、失败模式、兼容性结果。
 - 每条知识绑定来源任务、证据 ID/哈希、授权范围、TTL、撤销和删除状态。
 - 验收：50 条已知答案查询 Recall@10 ≥ 0.90；跨项目未授权泄露为 0；撤销/删除后不可检索。
+- 当前实现：Schema 8 主库迁移、`knowledge` 与 external-content FTS5 表、项目/任务/授权 FK 级联、证据摘要复验、revision CAS、UTC TTL、撤销/删除过滤、备份深度校验与 FTS 缺失重建。
+- 接入：REST 创建/检索/读取/撤销/删除；Autopilot `knowledge:search` / `knowledge:remember` 使用可信 `context.projectId`；授权 API 与 Web 支持 `knowledge-write`。
+- 独立复审发现的 4 个 P1 已修复：授权操作不可达、时区偏移 TTL 绕过、备份漏检知识表、FTS 重建丢失索引；复审 P0=0/P1=0。
 
 ## Wave 5：受控多智能体协作
 

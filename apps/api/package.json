@@ -21,6 +21,7 @@
     "@reverse/dynamic-analysis": "0.0.9",
     "@reverse/game-revival": "0.0.9",
     "@reverse/hardware": "0.0.9",
+    "@reverse/knowledge": "0.0.9",
     "@reverse/legacy-revival": "0.0.9",
     "@reverse/planner": "0.0.9",
     "@reverse/program-ir": "0.0.9",
