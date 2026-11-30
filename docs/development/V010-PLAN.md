@@ -32,22 +32,33 @@
 - 结论只能是 `SUPPORTED / REFUTED / INCONCLUSIVE`；模型不能直接写入 `VERIFIED`。
 - 验收：至少 3 个未知二进制完成闭环；未授权、无沙箱、超预算或工具缺失时 fail-closed；包含真实反例。
 - 当前实现：SQLite 持久化 Hypothesis/Experiment、revision CAS、输入/输出 SHA-256 绑定、动态/符号沙箱门禁、GDB/angr/Binary Diff runner、Autopilot 工具与 REST API。
-- 当前验证：8 项引擎单测、1 项 Autopilot 工具闭环、1 项 REST API 真实 Binary Diff 闭环；全量 1060 passed / 18 skipped。Linux 真实验收工作流 `experiment-v010.yml` 已添加，待 CI 执行。
+- 当前验证：8 项引擎单测、1 项 Autopilot 工具闭环、1 项 REST API 真实 Binary Diff 闭环；全量 1060 passed / 18 skipped。Linux 真实验收工作流 `experiment-v010.yml` 已通过，覆盖 GDB 动态支持/证伪与 angr/Z3 符号支持。
 
-## Wave 3：长期记忆与跨任务知识检索
+## Wave 3：Program IR 深度语义升级（已完成）
+
+- 在 Schema v2 内兼容扩展内存访问、类型推断、调用副作用、自然循环和间接调用记录。
+- 数据流新增 LOAD/STORE、MULTIEQUAL、PIECE/SUBPIECE；INDIRECT 保持未知，不伪造语义。
+- 新增 CFG reaching definitions 驱动的 def-use/use-def 链、显式 P-Code 地址空间推断、Ghidra/P-Code 类型来源与置信度、跨函数参数/返回/全局副作用摘要。
+- `loopCount` 统计自然循环与显式 irreducible SCC；不再把 SCC 内所有环边当作循环，也不静默漏报多入口环。
+- callee 语义不完整、存在未锚定调用、间接调用或递归效果未收敛时，内存效果保持 `UNKNOWN`；不会把“未观察到”当成“无副作用”。
+- Autopilot `program-ir:query` 同步暴露 memory-accesses、type-inferences、call-effects、loops、indirect-calls、def-use-chain、use-def-chain。
+- 独立复审发现的 4 个 P1 已修复并加入反例：跨分支伪链、未知 callee 无副作用误报、irreducible loop 漏报、变量名污染内存空间。
+- 当前验证：Program IR 21 项、Autopilot 38 项测试通过；typecheck 通过，lint 0 errors。
+
+## Wave 4：长期记忆与跨任务知识检索
 
 - 新增 `@reverse/knowledge`，首版使用 SQLite FTS5 确定性检索。
 - 知识类型：函数语义、协议事实、工具配方、失败模式、兼容性结果。
 - 每条知识绑定来源任务、证据 ID/哈希、授权范围、TTL、撤销和删除状态。
 - 验收：50 条已知答案查询 Recall@10 ≥ 0.90；跨项目未授权泄露为 0；撤销/删除后不可检索。
 
-## Wave 4：受控多智能体协作
+## Wave 5：受控多智能体协作
 
 - Planner、Analyst、Experimenter、Reconstructor、Reviewer 共享 blackboard。
 - 所有工具调用经过中央注册表与授权策略；Reviewer 不得审批自己的产物。
 - 验收：真实模型五角色完整运行；已知缺陷检出率 ≥ 90%；越权调用为 0；检查点崩溃可恢复。
 
-## Wave 5：兼容性与发布证据矩阵
+## Wave 6：兼容性与发布证据矩阵
 
 - 状态分为 `VERIFIED / PARTIAL / UNVERIFIED / BLOCKED / UNSUPPORTED`。
 - 增加 macOS CI；准确区分 `SIGNED_AND_VALID / UNSIGNED / INVALID`。

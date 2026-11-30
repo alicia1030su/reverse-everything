@@ -26,7 +26,7 @@ export function assertProgramIr(program: ProgramIr, options: { allowPartial?: bo
     if (provenance.commit !== undefined && !/^[a-f0-9]{40}$/i.test(provenance.commit)) throw new ProgramIrError('Program commit is invalid');
   }
   const ids = new Map<string, number>();
-  for (const collection of [program.functions, program.blocks, program.instructions, program.variables, program.calls, program.data, program.xrefs, program.evidence, program.hypotheses, ...(program.schemaVersion === 2 ? [program.dataflow!, program.summaries!] : [])]) {
+  for (const collection of [program.functions, program.blocks, program.instructions, program.variables, program.calls, program.data, program.xrefs, program.evidence, program.hypotheses, ...(program.schemaVersion === 2 ? [program.dataflow!, program.summaries!, ...(program.memoryAccesses ? [program.memoryAccesses] : []), ...(program.typeInferences ? [program.typeInferences] : []), ...(program.callEffects ? [program.callEffects] : []), ...(program.loops ? [program.loops] : []), ...(program.indirectCalls ? [program.indirectCalls] : [])] : [])]) {
     for (const item of collection) ids.set(item.id, (ids.get(item.id) ?? 0) + 1);
   }
   for (const [id, count] of ids) if (count !== 1) throw new ProgramIrError(`Duplicate IR id: ${id}`);
@@ -89,6 +89,55 @@ export function assertProgramIr(program: ProgramIr, options: { allowPartial?: bo
     for (const id of summary.calleeIds) requireRef(program.functions, id, 'summary callee');
     for (const id of summary.evidenceIds) requireRef(program.evidence, id, 'summary evidence');
   }
+  for (const access of program.memoryAccesses ?? []) {
+    const fn = requireRef(program.functions, access.functionId, 'memory access function');
+    const instruction = requireRef(program.instructions, access.instructionId, 'memory access instruction');
+    if (instruction.functionId !== fn.id) throw new ProgramIrError(`Memory access ${access.id} has inconsistent function ownership`);
+    if (!['stack', 'heap', 'global', 'readonly', 'unknown'].includes(access.space) || !['read', 'write'].includes(access.access)) throw new ProgramIrError(`Invalid memory access: ${access.id}`);
+    if (access.kindEvidence !== 'INFERENCE' && access.kindEvidence !== 'UNKNOWN') throw new ProgramIrError(`Memory access ${access.id} has invalid evidence kind`);
+    if (access.sizeBits !== undefined && (!Number.isSafeInteger(access.sizeBits) || access.sizeBits <= 0)) throw new ProgramIrError(`Memory access ${access.id} has invalid size`);
+    for (const id of access.evidenceIds) requireRef(program.evidence, id, 'memory access evidence');
+  }
+  for (const inference of program.typeInferences ?? []) {
+    if (inference.functionId !== null) requireRef(program.functions, inference.functionId, 'type inference function');
+    if (inference.variableId !== undefined) {
+      const variable = requireRef(program.variables, inference.variableId, 'type inference variable');
+      if (variable.functionId !== inference.functionId) throw new ProgramIrError(`Type inference ${inference.id} has inconsistent variable ownership`);
+    }
+    if (!['ghidra', 'pcode', 'propagation'].includes(inference.source) || !Number.isFinite(inference.confidence) || inference.confidence < 0 || inference.confidence > 1) throw new ProgramIrError(`Invalid type inference: ${inference.id}`);
+    if (inference.widthBits !== undefined && (!Number.isSafeInteger(inference.widthBits) || inference.widthBits <= 0)) throw new ProgramIrError(`Type inference ${inference.id} has invalid width`);
+    if (inference.kindEvidence !== 'EVIDENCE' && inference.kindEvidence !== 'INFERENCE') throw new ProgramIrError(`Type inference ${inference.id} has invalid evidence kind`);
+    for (const id of inference.evidenceIds) requireRef(program.evidence, id, 'type inference evidence');
+  }
+  for (const effect of program.callEffects ?? []) {
+    const call = requireRef(program.calls, effect.callSiteId, 'call effect call site');
+    requireRef(program.functions, effect.callerId, 'call effect caller'); requireRef(program.functions, effect.calleeId, 'call effect callee');
+    if (call.callerId !== effect.callerId || call.calleeId !== effect.calleeId) throw new ProgramIrError(`Call effect ${effect.id} has inconsistent call identity`);
+    if (!['unknown', 'none', 'read', 'write', 'read-write'].includes(effect.memoryEffects) || (effect.kindEvidence === 'UNKNOWN' && effect.memoryEffects !== 'unknown')) throw new ProgramIrError(`Invalid call effect: ${effect.id}`);
+    if (effect.kindEvidence !== 'INFERENCE' && effect.kindEvidence !== 'UNKNOWN') throw new ProgramIrError(`Call effect ${effect.id} has invalid evidence kind`);
+    for (const id of effect.evidenceIds) requireRef(program.evidence, id, 'call effect evidence');
+  }
+  for (const loop of program.loops ?? []) {
+    const fn = requireRef(program.functions, loop.functionId, 'loop function');
+    if (!['natural', 'irreducible'].includes(loop.kind) || loop.kindEvidence !== 'INFERENCE' || (loop.kind === 'natural' && loop.headerBlockId === undefined)) throw new ProgramIrError(`Invalid loop: ${loop.id}`);
+    if (loop.headerBlockId !== undefined && requireRef(program.blocks, loop.headerBlockId, 'loop header').functionId !== fn.id) throw new ProgramIrError(`Invalid loop: ${loop.id}`);
+    for (const id of [...loop.bodyBlockIds, ...loop.exitBlockIds, ...loop.backEdgeSourceIds]) {
+      const block = requireRef(program.blocks, id, 'loop block');
+      if (block.functionId !== fn.id) throw new ProgramIrError(`Loop ${loop.id} has cross-function block ownership`);
+    }
+    const body = new Set(loop.bodyBlockIds);
+    if (body.size === 0 || (loop.kind === 'irreducible' && loop.headerBlockId !== undefined)) throw new ProgramIrError(`Loop ${loop.id} has invalid body or header`);
+    if ((loop.kind === 'natural' && !body.has(loop.headerBlockId!)) || loop.backEdgeSourceIds.some(id => !body.has(id) || !requireRef(program.blocks, id, 'loop back-edge source').successorIds.some(target => body.has(target) && (loop.kind === 'irreducible' || target === loop.headerBlockId)))) throw new ProgramIrError(`Loop ${loop.id} has invalid header or back-edge membership`);
+    for (const id of loop.exitBlockIds) if (body.has(id)) throw new ProgramIrError(`Loop ${loop.id} has an internal exit block`);
+    for (const id of loop.evidenceIds) requireRef(program.evidence, id, 'loop evidence');
+  }
+  for (const indirect of program.indirectCalls ?? []) {
+    const fn = requireRef(program.functions, indirect.functionId, 'indirect call function');
+    const instruction = requireRef(program.instructions, indirect.instructionId, 'indirect call instruction');
+    if (instruction.functionId !== fn.id || (indirect.kindEvidence !== 'UNKNOWN' && indirect.kindEvidence !== 'INFERENCE')) throw new ProgramIrError(`Invalid indirect call: ${indirect.id}`);
+    if (indirect.resolved && (indirect.target === undefined || indirect.kindEvidence !== 'INFERENCE')) throw new ProgramIrError(`Indirect call ${indirect.id} has inconsistent resolution evidence`);
+    for (const id of indirect.evidenceIds) requireRef(program.evidence, id, 'indirect call evidence');
+  }
   for (const call of program.calls) {
     const caller = requireRef(program.functions, call.callerId, 'caller');
     const callee = requireRef(program.functions, call.calleeId, 'callee');
@@ -128,6 +177,11 @@ export function programStats(program: ProgramIr): ProgramStats {
     decompiledFunctions: program.functions.filter(fn => fn.pseudocode !== undefined).length,
     dataflowEdges: program.dataflow?.length ?? 0,
     functionSummaries: program.summaries?.length ?? 0,
+    memoryAccesses: program.memoryAccesses?.length ?? 0,
+    typeInferences: program.typeInferences?.length ?? 0,
+    callEffects: program.callEffects?.length ?? 0,
+    loops: program.loops?.length ?? 0,
+    indirectCalls: program.indirectCalls?.length ?? 0,
   };
 }
 

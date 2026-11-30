@@ -144,6 +144,8 @@ describe('autopilot planning and tools', () => {
   it('exposes schema v2 dataflow and summaries through the Autopilot tool', async () => {
     const dataDir = await tempDir(); const work = path.join(dataDir, 'work'); await mkdir(work, { recursive: true });
     const metadata = JSON.parse(await readFile('tests/fixtures/program-ir/ghidra-metadata.json', 'utf8')) as GhidraProgramInput;
+    metadata.functions[0]!.blocks![1]!.instructions![0]!.pcode = ['LOAD RAX:8,[ram],*[ram] RBX', 'STORE [ram],*[ram] RBX,RAX:8', 'INT_ADD sum,sum,data'];
+    metadata.functions[1]!.blocks![0]!.instructions![0]!.pcode = ['CALLIND *[ram] RAX'];
     const base = ghidraMetadataToProgram(metadata, 'autopilot-v2-fixture');
     const program = upgradeProgramIrToV2(base);
     await writeFile(path.join(work, 'program-ir-v1.json'), JSON.stringify(base));
@@ -152,9 +154,19 @@ describe('autopilot planning and tools', () => {
     const context = { permissions: ['read-task-artifacts'], budget: { timeoutMs: 30_000, maxDiskMB: 10 }, cwd: work, workspaceRoot: dataDir, taskId: 't', projectId: 'p' };
     await expect(registry.invoke('program-ir:query', { programIrPath: 'program-ir-v1.json', operation: 'summary', functionId: 'sum_bytes' }, context)).rejects.toThrow(/Schema v2/);
     const summary = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'summary', functionId: 'sum_bytes' }, context);
-    expect(summary).toMatchObject({ operation: 'summary', result: { writtenVariables: ['sum'], loopCount: 1, kindEvidence: 'INFERENCE' } });
+    expect(summary).toMatchObject({ operation: 'summary', result: { writtenVariables: expect.arrayContaining(['sum']), loopCount: 1, kindEvidence: 'INFERENCE' } });
     const uses = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'uses', functionId: 'sum_bytes', variable: 'data' }, context);
     expect(uses).toMatchObject({ operation: 'uses', result: { items: [{ variable: 'data', access: 'read' }] } });
+    const memory = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'memory-accesses', functionId: 'sum_bytes' }, context);
+    expect(memory).toMatchObject({ operation: 'memory-accesses', result: { items: [expect.objectContaining({ access: 'read' }), expect.objectContaining({ access: 'write' })] } });
+    const types = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'type-inferences', functionId: 'sum_bytes' }, context);
+    expect(types).toMatchObject({ operation: 'type-inferences', result: { items: expect.arrayContaining([expect.objectContaining({ source: 'ghidra', kindEvidence: 'EVIDENCE' })]) } });
+    const loops = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'loops', functionId: 'sum_bytes' }, context);
+    expect(loops).toMatchObject({ operation: 'loops', result: { items: [expect.objectContaining({ kind: 'natural' })] } });
+    const effects = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'call-effects', functionId: 'main' }, context);
+    expect(effects).toMatchObject({ operation: 'call-effects', result: { items: [expect.objectContaining({ memoryEffects: 'read-write' })] } });
+    const indirect = await registry.invoke('program-ir:query', { programIrPath: 'program-ir-v2.json', operation: 'indirect-calls', functionId: 'main' }, context);
+    expect(indirect).toMatchObject({ operation: 'indirect-calls', result: { items: [expect.objectContaining({ resolved: false, kindEvidence: 'UNKNOWN' })] } });
   });
 
   it('accepts upstream partial Program IR and preserves its limitations', async () => {

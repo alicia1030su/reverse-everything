@@ -67,6 +67,98 @@ describe('Program IR', () => {
     expect(() => new ProgramQuery(base).summary('sum_bytes')).toThrow(/No schema v2 summary/);
   });
 
+  it('models memory, types, loops, call effects and indirect calls without inventing resolution', async () => {
+    const metadata = await fixture();
+    metadata.functions[0]!.blocks![1]!.instructions![0]!.pcode = ['LOAD RAX:8,[ram],*[ram] RBX', 'STORE [ram],*[ram] RBX,RAX:8', 'INT_ADD sum,sum,data'];
+    metadata.functions[1]!.blocks![0]!.instructions![0]!.pcode = ['CALLIND *[ram] RAX'];
+    const program = upgradeProgramIrToV2(ghidraMetadataToProgram(metadata, 'semantic-fixture'));
+    assertProgramIr(program);
+    const query = new ProgramQuery(program);
+    expect(query.memoryAccesses('sum_bytes')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ access: 'read', address: 'RBX', space: 'unknown' }),
+      expect.objectContaining({ access: 'write', address: 'RBX', space: 'unknown' }),
+    ]));
+    expect(query.typeInferences('sum_bytes')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ location: 'RDI', inferredType: 'uint8_t *', source: 'ghidra', kindEvidence: 'EVIDENCE' }),
+      expect.objectContaining({ location: 'RAX', inferredType: 'uint64_t', widthBits: 64, source: 'pcode', kindEvidence: 'INFERENCE' }),
+    ]));
+    expect(query.loops('sum_bytes')).toEqual([expect.objectContaining({ kind: 'natural', headerBlockId: expect.any(String) })]);
+    expect(query.loops('sum_bytes')[0]!.bodyBlockIds).not.toContain(program.functions.find(fn => fn.name === 'sum_bytes')!.blockIds[0]);
+    expect(query.callEffects('main')).toEqual([expect.objectContaining({ calleeId: program.functions.find(fn => fn.name === 'sum_bytes')!.id, parameterReads: [0, 1], memoryEffects: 'read-write' })]);
+    expect(query.indirectCalls('main')).toEqual([expect.objectContaining({ resolved: false, kindEvidence: 'UNKNOWN' })]);
+    expect(query.defUseChain('sum_bytes', 'sum').length).toBeGreaterThan(0);
+    expect(query.useDefChain('sum_bytes', 'sum').length).toBeGreaterThan(0);
+  });
+
+  it('does not invent reaching definitions across mutually exclusive branches', async () => {
+    const source = ghidraMetadataToProgram(await fixture(), 'branches');
+    const fn = source.functions.find(item => item.name === 'sum_bytes')!;
+    const block = (id: string, predecessorIds: string[], successorIds: string[]) => ({ id, functionId: fn.id, start: id, end: id, instructionIds: [], predecessorIds, successorIds, evidenceIds: [] });
+    const instruction = (id: string, blockId: string, pcode: string[]) => ({ id, functionId: fn.id, blockId, address: id, mnemonic: 'COPY', pcode, pcodeStatus: 'available' as const, evidenceIds: [] });
+    const blocks = [block('entry', [], ['left', 'right']), block('left', ['entry'], ['exit']), block('right', ['entry'], ['exit']), block('exit', ['left', 'right'], [])];
+    blocks[1]!.instructionIds = ['il']; blocks[2]!.instructionIds = ['ir'];
+    const instructions = [instruction('il', 'left', ['COPY x,0']), instruction('ir', 'right', ['COPY y,x'])];
+    const dataflow = [
+      { id: 'dx', functionId: fn.id, instructionId: 'il', variable: 'x', access: 'write' as const, kindEvidence: 'INFERENCE' as const, evidenceIds: [] },
+      { id: 'rx', functionId: fn.id, instructionId: 'ir', variable: 'x', access: 'read' as const, kindEvidence: 'INFERENCE' as const, evidenceIds: [] },
+      { id: 'dy', functionId: fn.id, instructionId: 'ir', variable: 'y', access: 'write' as const, kindEvidence: 'INFERENCE' as const, evidenceIds: [] },
+    ];
+    const query = new ProgramQuery({ ...source, schemaVersion: 2, functions: source.functions.map(item => item.id === fn.id ? { ...item, blockIds: blocks.map(block => block.id) } : item), blocks, instructions, dataflow });
+    expect(query.defUseChain(fn.id, 'x')).toEqual([]);
+    expect(query.useDefChain(fn.id, 'x')).toEqual([]);
+  });
+
+  it('uses instruction-local read-before-write semantics for reaching definitions', async () => {
+    const source = ghidraMetadataToProgram(await fixture(), 'same-instruction');
+    const fn = source.functions.find(item => item.name === 'sum_bytes')!;
+    const block = { id: 'b', functionId: fn.id, start: 'b', end: 'b', instructionIds: ['i1', 'i2'], predecessorIds: [], successorIds: [], evidenceIds: [] };
+    const instruction = (id: string, pcode: string[]) => ({ id, functionId: fn.id, blockId: 'b', address: id, mnemonic: 'COPY', pcode, pcodeStatus: 'available' as const, evidenceIds: [] });
+    const instructions = [instruction('i1', ['COPY x,x']), instruction('i2', ['COPY y,x'])];
+    const edge = (id: string, instructionId: string, access: 'read' | 'write') => ({ id, functionId: fn.id, instructionId, variable: 'x', access, kindEvidence: 'INFERENCE' as const, evidenceIds: [] });
+    const query = new ProgramQuery({ ...source, schemaVersion: 2, functions: source.functions.map(item => item.id === fn.id ? { ...item, blockIds: ['b'] } : item), blocks: [block], instructions, dataflow: [edge('w1', 'i1', 'write'), edge('r1', 'i1', 'read'), edge('r2', 'i2', 'read')] });
+    expect(query.defUseChain(fn.id, 'x').map(pair => `${pair.definition.instructionId}->${pair.use.instructionId}`)).toEqual(['i1->i2']);
+    expect(query.useDefChain(fn.id, 'x').map(pair => `${pair.definition.instructionId}->${pair.use.instructionId}`)).toEqual(['i1->i2']);
+  });
+
+  it('kills predecessor definitions after a block-local redefinition', async () => {
+    const source = ghidraMetadataToProgram(await fixture(), 'kill');
+    const fn = source.functions.find(item => item.name === 'sum_bytes')!;
+    const block = (id: string, instructionIds: string[], predecessorIds: string[], successorIds: string[]) => ({ id, functionId: fn.id, start: id, end: id, instructionIds, predecessorIds, successorIds, evidenceIds: [] });
+    const instruction = (id: string, blockId: string, pcode: string[]) => ({ id, functionId: fn.id, blockId, address: id, mnemonic: 'COPY', pcode, pcodeStatus: 'available' as const, evidenceIds: [] });
+    const edge = (id: string, instructionId: string, access: 'read' | 'write') => ({ id, functionId: fn.id, instructionId, variable: 'x', access, kindEvidence: 'INFERENCE' as const, evidenceIds: [] });
+    const query = new ProgramQuery({ ...source, schemaVersion: 2,
+      functions: source.functions.map(item => item.id === fn.id ? { ...item, blockIds: ['entry', 'b'] } : item),
+      blocks: [block('entry', ['i1'], [], ['b']), block('b', ['i2', 'i3'], ['entry'], [])],
+      instructions: [instruction('i1', 'entry', ['COPY x,0']), instruction('i2', 'b', ['COPY x,1']), instruction('i3', 'b', ['COPY y,x'])],
+      dataflow: [edge('w1', 'i1', 'write'), edge('w2', 'i2', 'write'), edge('r3', 'i3', 'read')],
+    });
+    expect(query.useDefChain(fn.id, 'x').map(pair => pair.definition.instructionId)).toEqual(['i2']);
+  });
+
+  it('reports irreducible cyclic SCCs instead of silently omitting loops', async () => {
+    const source = ghidraMetadataToProgram(await fixture(), 'irreducible');
+    const original = source.functions.find(item => item.name === 'sum_bytes')!;
+    const fn = { ...original, entry: 'entry', bodyStart: 'entry' };
+    const block = (id: string, predecessorIds: string[], successorIds: string[]) => ({ id, functionId: fn.id, start: id, end: id, instructionIds: [], predecessorIds, successorIds, evidenceIds: [] });
+    const program = upgradeProgramIrToV2({ ...source, functions: [{ ...fn, blockIds: ['a', 'b', 'entry'], parameterIds: [], localIds: [], calleeIds: [], callerIds: [] }], blocks: [block('a', ['entry', 'b'], ['b']), block('b', ['entry', 'a'], ['a']), block('entry', [], ['a', 'b'])], instructions: [], variables: [], calls: [], xrefs: [] });
+    assertProgramIr(program, { allowPartial: true });
+    expect(new ProgramQuery(program).loops(fn.id)).toEqual([expect.objectContaining({ kind: 'irreducible', bodyBlockIds: ['a', 'b'] })]);
+    expect(program.summaries?.find(item => item.functionId === fn.id)?.loopCount).toBe(1);
+  });
+
+  it('keeps unknown callee effects unknown and classifies memory only by address space', async () => {
+    const metadata = await fixture();
+    metadata.functions[0]!.blocks![0]!.instructions![0]!.pcode = ['CALL 0x1'];
+    metadata.functions[0]!.blocks![1]!.instructions![0]!.pcode = ['LOAD RAX:8,[ram],*[ram] global_ptr', 'LOAD RBX:8,[stack],*[stack] RAX'];
+    const program = upgradeProgramIrToV2(ghidraMetadataToProgram(metadata, 'unknown-effects'));
+    const query = new ProgramQuery(program);
+    expect(query.callEffects('main')).toEqual([expect.objectContaining({ memoryEffects: 'unknown', kindEvidence: 'UNKNOWN' })]);
+    expect(query.memoryAccesses('sum_bytes')).toEqual(expect.arrayContaining([
+      expect.objectContaining({ address: 'global_ptr', space: 'unknown' }),
+      expect.objectContaining({ address: 'RAX', space: 'stack' }),
+    ]));
+  });
+
   it('rejects invalid schema v2 ownership and promoted dataflow claims', async () => {
     const program = upgradeProgramIrToV2(ghidraMetadataToProgram(await fixture(), 'fixture'));
     const badOwnership = structuredClone(program);
@@ -78,6 +170,38 @@ describe('Program IR', () => {
     const missing = structuredClone(program) as unknown as { schemaVersion: 2; dataflow?: unknown; summaries?: unknown };
     delete missing.dataflow;
     expect(() => assertProgramIr(missing as never)).toThrow(/requires dataflow and summaries/);
+  });
+
+  it('propagates transitive memory effects and incomplete callee uncertainty', async () => {
+    const source = ghidraMetadataToProgram(await fixture(), 'transitive-effects');
+    const caller = source.functions.find(fn => fn.name === 'main')!;
+    const wrapper = source.functions.find(fn => fn.name === 'sum_bytes')!;
+    const leaf = source.functions.find(fn => fn.name === 'memcpy')!;
+    const callInstruction = source.instructions.find(item => item.functionId === wrapper.id)!;
+    callInstruction.pcode = ['CALL 0x104000'];
+    const leafBlock = { id: 'leaf-block', functionId: leaf.id, start: '0x104000', end: '0x104001', instructionIds: ['leaf-store'], predecessorIds: [], successorIds: [], evidenceIds: [...leaf.evidenceIds] };
+    const leafInstruction = { id: 'leaf-store', functionId: leaf.id, blockId: leafBlock.id, address: '0x104000', mnemonic: 'STORE', pcode: ['STORE [ram],*[ram] RBX,RAX:8'], pcodeStatus: 'available' as const, evidenceIds: [...leaf.evidenceIds] };
+    const calls = [...source.calls, { id: 'wrapper-leaf', callerId: wrapper.id, calleeId: leaf.id, instructionId: callInstruction.id, evidenceIds: [] }];
+    const input = { ...source, functions: source.functions.map(fn => fn.id === wrapper.id ? { ...fn, calleeIds: [leaf.id] } : fn.id === leaf.id ? { ...fn, external: false, entry: leafBlock.start, bodyStart: leafBlock.start, blockIds: [leafBlock.id], callerIds: [wrapper.id] } : fn), blocks: [...source.blocks, leafBlock], instructions: [...source.instructions, leafInstruction], calls };
+    const complete = upgradeProgramIrToV2(input);
+    expect(complete.summaries?.map(summary => summary.limitations)).toEqual([[], [], []]);
+    expect(new ProgramQuery(complete).callEffects(caller.id)).toEqual([expect.objectContaining({ memoryEffects: 'write', kindEvidence: 'INFERENCE' })]);
+    const incompleteInput = structuredClone(input);
+    const missing = incompleteInput.instructions.find(item => item.id === 'leaf-store')!;
+    missing.pcode = []; missing.pcodeStatus = 'unavailable';
+    incompleteInput.limitations.push('P-Code was unavailable for leaf-store');
+    const incomplete = upgradeProgramIrToV2(incompleteInput);
+    expect(new ProgramQuery(incomplete).callEffects(caller.id)).toEqual([expect.objectContaining({ memoryEffects: 'unknown', kindEvidence: 'UNKNOWN' })]);
+  });
+
+  it('rejects cross-function loops and unresolved promoted indirect calls', async () => {
+    const program = upgradeProgramIrToV2(ghidraMetadataToProgram(await fixture(), 'invalid-semantics'));
+    const badLoop = structuredClone(program);
+    badLoop.loops![0]!.bodyBlockIds.push(badLoop.functions.find(fn => fn.name === 'main')!.blockIds[0]!);
+    expect(() => assertProgramIr(badLoop)).toThrow(/cross-function block ownership/);
+    const badIndirect = structuredClone(program);
+    badIndirect.indirectCalls = [{ id: 'invalid-indirect', functionId: program.functions[0]!.id, instructionId: program.instructions[0]!.id, resolved: true, kindEvidence: 'UNKNOWN', evidenceIds: [] }];
+    expect(() => assertProgramIr(badIndirect)).toThrow(/inconsistent resolution evidence/);
   });
 
   it('keeps legacy flat metadata compatible and reports absent structure', async () => {
