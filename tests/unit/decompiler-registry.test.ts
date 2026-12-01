@@ -37,6 +37,20 @@ describe('decompiler engine registry', () => {
     expect(await failing.run('bad', request)).toMatchObject({ status: 'error', error: 'engine exploded' });
   });
 
+  it('keeps class-based backends usable after registration', async () => {
+    class ClassBackend implements DecompilerBackend {
+      readonly descriptor = { id: 'class-based', name: 'Class backend', kind: 'decompiler' as const, license: 'test', capabilities: { formats: ['ELF'], architectures: ['x86-64'], intermediateRepresentations: ['test'], outputFormats: ['test'], executesTarget: false, networkRequired: false, commercial: false, approximateMemoryMB: 64 } };
+      async probe() { return { available: true, version: '9.9.9', detail: 'class backend probe' }; }
+      async run(_request: EngineRunRequest) { return { status: 'completed' as const, inputSha256: 'c'.repeat(64), payload: { ok: true }, limitations: [] }; }
+    }
+    const registry = new DecompilerRegistry(); registry.register(new ClassBackend());
+    const [probe] = await registry.probe('class-based');
+    expect(probe!.descriptor.availability).toBe('AVAILABLE'); expect(probe!.descriptor.version).toBe('9.9.9');
+    const run = await registry.run('class-based', { kind: 'ghidra', context: {} });
+    expect(run).toMatchObject({ status: 'completed', inputSha256: 'c'.repeat(64) });
+    expect(registry.get('class-based').verification).toBe('UNVERIFIED');
+  });
+
   it('keeps angr symbolic execution distinct from decompilation', async () => {
     const registry = new DecompilerRegistry(); const ghidra = new GhidraBackend(); const angr = new AngrBackend(); registry.register(ghidra); registry.register(angr);
     expect(registry.get('angr').kind).toBe('symbolic-execution');
