@@ -116,6 +116,17 @@
 - 入口：`POST /api/tasks/:id/refinement`（读取已校验 SHA-256 的 Program IR 工件，不修改存储）与 Autopilot `code:refine` 工具。
 - 限制：不重新证明行为等价（须配合 `@reverse/reconstruction` 差分向量）；未识别语义一律保留原名。
 
+## Wave 12：数据结构与类型恢复（开发中）
+
+- 新增 `@reverse/type-recovery`：从 Program IR v3 类型图恢复统一类型表（整数/浮点/指针/数组/结构体/联合/枚举/typedef）。
+- 反编译器拼写先规范化（`unsigned int`/`unsigned`/`uint32_t` 不再产生重复条目），再按 ABI 计算宽度与对齐。
+- 结构体布局只校验不臆造：字段偏移必须字节对齐、不重叠、符合 ABI 对齐规则；声明尺寸与计算尺寸不一致时判为无效并给出原因。
+- 同一命名类型出现两种布局、或同一函数把同一标识符声明为两种类型时，报告 `inconsistencies` 而非静默取其一。
+- 生成自包含头文件（本地声明定宽整型，不依赖宿主 `stdint.h`），用 `RE_STATIC_ASSERT` 把布局回归变成编译错误；`compileHeader` 依次探测 `CC`/`cc`/`clang`/`gcc`，无编译器时如实返回 `BLOCKED`。
+- IO 样本只能确认或反驳已有类型的宽度，不能凭空引入新类型；矛盾写入 `conflicts`。
+- 入口：`POST /api/tasks/:id/type-recovery`（可选 `compile`、`ioSamples`）与 Autopilot `types:recover`；均为只读，不改写工件。
+- 限制：编译通过是必要条件而非充分条件；布局与原始二进制的一致性仍需样本数据或调试信息验证。未与调试信息交叉验证的类型最高为 `EVIDENCE`。
+
 ## 发布门禁
 
 - `Tag = Build = Acceptance Commit`。

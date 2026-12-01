@@ -20,6 +20,9 @@
     },
     {
       "path": "../refinement"
+    },
+    {
+      "path": "../type-recovery"
     }
   ]
 }
