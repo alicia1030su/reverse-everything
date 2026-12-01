@@ -12,8 +12,16 @@ export class DecompilerRegistry {
   private tail: Promise<unknown> = Promise.resolve();
 
   register(backend: DecompilerBackend): void {
-    if (this.backends.has(backend.descriptor.id)) throw new Error(`Engine already registered: ${backend.descriptor.id}`);
-    this.backends.set(backend.descriptor.id, { ...backend, descriptor: deepFreeze(structuredClone(backend.descriptor)) });
+    const id = backend.descriptor.id;
+    if (this.backends.has(id)) throw new Error(`Engine already registered: ${id}`);
+    // Keep the original instance: class backends expose probe/run on the prototype, so spreading
+    // the object would silently drop them. Only the descriptor copy is frozen for tamper resistance.
+    this.backends.set(id, Object.defineProperty(backend, 'descriptor', {
+      value: deepFreeze(structuredClone(backend.descriptor)),
+      enumerable: true,
+      writable: false,
+      configurable: false,
+    }) as DecompilerBackend);
   }
 
   list(): EngineDescriptor[] { return [...this.backends.values()].map(backend => structuredClone(this.describe(backend))); }
