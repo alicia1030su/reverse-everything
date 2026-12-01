@@ -122,6 +122,25 @@ describe('autopilot planning and tools', () => {
     expect(new ToolRegistry().list()).toEqual([]);
   });
 
+  it('refines semantics through the Autopilot tool without rewriting Program IR', async () => {
+    const dataDir = await tempDir(); const work = path.join(dataDir, 'work'); await mkdir(work, { recursive: true });
+    const metadata = JSON.parse(await readFile('tests/fixtures/program-ir/ghidra-metadata.json', 'utf8')) as GhidraProgramInput;
+    const program = ghidraMetadataToProgram(metadata, 'refinement-fixture');
+    await writeFile(path.join(work, 'program-ir.json'), JSON.stringify(program));
+    const registry = createDefaultToolRegistry();
+    const context = { permissions: ['read-task-artifacts', 'write-task-artifacts'], budget: { timeoutMs: 60_000, maxDiskMB: 10 }, cwd: work, workspaceRoot: dataDir, taskId: 't', projectId: 'p' };
+    const result = await registry.invoke('code:refine', { programIrPath: 'program-ir.json' }, context);
+    expect(result).toMatchObject({ functions: 2 });
+    expect(Number(result.appliedRenames)).toBeGreaterThan(0);
+    const report = JSON.parse(await readFile(String(result.reportPath), 'utf8')) as { report: { functions: Array<{ pseudocodeBefore?: string; pseudocodeAfter?: string }> } };
+    const sum = report.report.functions.find(item => item.pseudocodeAfter?.includes('inputData'));
+    expect(sum?.pseudocodeBefore).toBeTruthy();
+    // The stored artifact is untouched: no rename leaked back into the source Program IR.
+    expect(await readFile(path.join(work, 'program-ir.json'), 'utf8')).not.toContain('inputData');
+    await expect(registry.invoke('code:refine', { programIrPath: 'program-ir.json' }, { ...context, permissions: [] })).rejects.toThrow(/权限|FORBIDDEN/);
+    await expect(registry.invoke('code:refine', { programIrPath: '../../outside.json' }, context)).rejects.toThrow(/工作区|outside/i);
+  });
+
   it('queries validated Program IR and writes a reviewable report', async () => {
     const dataDir = await tempDir(); const work = path.join(dataDir, 'work'); await mkdir(work, { recursive: true });
     const metadata = JSON.parse(await readFile('tests/fixtures/program-ir/ghidra-metadata.json', 'utf8')) as GhidraProgramInput;
