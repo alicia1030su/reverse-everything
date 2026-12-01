@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse as parseYaml } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { REQUIRED_PUSH_WORKFLOWS, WORKFLOW_DISPATCH_RELEASES, requiredReleaseWorkflows, verifyReleaseWorkflowRuns } from '../../scripts/verify-release-workflows.mjs';
 
@@ -312,6 +313,34 @@ describe('release workflow identity gate', () => {
     expect(main).toContain("nodeRuntime = 'packaged Electron node.cmd shim'");
     const builder = await readFile(path.join(root, 'apps/desktop/electron-builder.yml'), 'utf8');
     expect(builder).toMatch(/from:\s*\.\.\/\.\.\/dist\/desktop-runtime\/node_modules\s+to:\s+node_modules/);
+  });
+
+  it('keeps every workflow parseable and free of flow mappings that break expressions', async () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const files = ['release-v010.yml', 'compatibility-v010.yml', 'ci.yml', 'ghidra-v004.yml', 'symbolic-v009.yml', 'release-v009.yml', 'dynamic-v009.yml', 'binary-diff-v009.yml'];
+    for (const file of files) {
+      const text = await readFile(path.join(root, '.github/workflows', file), 'utf8');
+      const parsed = parseYaml(text) as { jobs?: Record<string, unknown> } | null;
+      expect(parsed?.jobs, `${file} must parse into jobs`).toBeTruthy();
+      expect(Object.keys(parsed!.jobs!).length, `${file} must define jobs`).toBeGreaterThan(0);
+      // Flow mappings cannot contain ${{ }} without breaking YAML parsing.
+      expect(text, `${file} must not embed expressions in a flow mapping`).not.toMatch(/with:\s*\{[^}\n]*\$\{\{/);
+    }
+  });
+
+  it('keeps v010 release gate bound to the frozen commit and honest evidence', async () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const workflow = await readFile(path.join(root, '.github/workflows/release-v010.yml'), 'utf8');
+    expect(workflow).toContain('name: Release v010');
+    expect(workflow).toContain('group: release-v010-${{ github.repository }}');
+    expect(workflow).toContain('test "$version" = "0.0.10"');
+    expect(workflow).toContain('test "$commit" = "$(git rev-parse origin/main)"');
+    expect(workflow).toContain('node scripts/compatibility-matrix.mjs check-release docs/api/compatibility-v0.0.10.json');
+    expect(workflow).toContain('--evidence-root artifacts/compatibility');
+    expect(workflow).toContain('tar -czf dist/release/compatibility-evidence.tar.gz artifacts/compatibility');
+    expect(workflow).toContain('needs: [freeze, compatibility, candidate]');
+    expect(workflow).toContain('test "$CONFIRMATION" = "PUBLISH $EXPECTED_TAG"');
+    expect(workflow).toContain('git tag -a "$EXPECTED_TAG" "$EXPECTED_COMMIT"');
   });
 
   it('drives v0.0.5 upload publish and public verification by Release ID', async () => {
