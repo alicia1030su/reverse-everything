@@ -37,6 +37,9 @@ jobs:
       - run: npm run lint
       - run: npm run check:secrets
       - run: npm run licenses
+      - name: Install isolated reconstruction sandbox
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends bubblewrap
       - run: npm test -- --reporter=json --outputFile=.artifacts/vitest-${{ matrix.os }}.json
       - name: Verify secure filesystem helper
         run: ${{ matrix.os == 'windows-latest' && 'python' || 'python3' }} -m unittest tests/fixtures/dynamic/test_secure_fs.py
