@@ -32,6 +32,7 @@ import { registerBinaryDiffRoutes } from './binary-diff-routes.js';
 import { AgentRuntime, AutopilotEngine, AutopilotError, type SecretStore } from '@reverse/autopilot';
 import { registerAgentRoutes } from './agent-routes.js';
 import { compatibilitySummary, registerCompatibilityRoutes } from './compatibility-routes.js';
+import { registerRefinementRoutes } from './refinement-routes.js';
 
 export interface ServerOptions { dataDir?: string; db?: Database; token?: string; webDir?: string; resourceDir?: string; logger?: boolean; backgroundResources?: boolean; rateLimitPerMinute?: number }
 const KINDS: ProjectKind[] = ['website','software','game','security','protocol','hardware','firmware','console'];
@@ -116,6 +117,11 @@ export async function buildServer(options:ServerOptions={}) {
   registerDesktopMetricsRoutes(app,db,retention);
   registerResearchRoutes(app,{db,engine,dataDir,resourceDir});
   registerBinaryDiffRoutes(app,{db});
+  registerRefinementRoutes(app,{db,model:{
+    // Refinement runs on binary-derived data, so it needs the same project consent as any remote AI call.
+    authorize:async taskId=>{const task=db.getTask(taskId);if(!task)return false;if(!db.getProject(task.projectId))return false;const row=db.raw.prepare('SELECT remote_ai_allowed,revoked_at,expires_at,allowed_operations_json FROM authorization_scopes WHERE project_id=? ORDER BY created_at DESC LIMIT 1').get(task.projectId) as Record<string,unknown>|undefined;if(!row||row.revoked_at)return false;if(row.expires_at&&Date.parse(String(row.expires_at))<=Date.now())return false;if(row.remote_ai_allowed!==1&&row.remote_ai_allowed!==true)return false;let operations:string[]=[];try{operations=JSON.parse(String(row.allowed_operations_json)) as string[];}catch{return false;}return operations.includes('network-access');},
+    propose:async request=>{const result=await modelService.complete({role:'light',prompt:`Propose a recovered C function name and a bilingual summary for ${request.functionId}. Facts:\n${request.facts.join('\n')}\nExisting identifiers: ${request.existingNames.join(', ')}. Reply as JSON {functionName,summaryZh,summaryEn}. These names are reconstructions, never original source symbols.`,taskId:request.taskId??`refinement:${request.functionId}`});const parsed=(result.parsed??JSON.parse(result.content)) as {functionName?:string;summaryZh?:string;summaryEn?:string};return {...(parsed.functionName?{functionName:parsed.functionName}:{}),...(parsed.summaryZh?{summaryZh:parsed.summaryZh}:{}),...(parsed.summaryEn?{summaryEn:parsed.summaryEn}:{})};},
+  }});
   registerGameRevivalRoutes(app,{db,dataDir});
   registerLegacyRoutes(app,{db,dataDir});
   registerCompatibilityRoutes(app,{resourceDir});

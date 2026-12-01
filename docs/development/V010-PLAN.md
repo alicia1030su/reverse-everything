@@ -106,6 +106,16 @@
 - 旧字符串类型升级为 `opaque`、旧签名升级为 `raw-only`、P-Code 升级为 `raw-only` 表达式，不猜测结构体布局或行为结论。
 - Autopilot 语义查询按能力接受 v2/v3；`SAMPLE_EQUIVALENT` 不得升级为完整等价证明。
 
+## Wave 11：高质量源码可读性恢复（开发中）
+
+- 新增 `@reverse/refinement`：证据约束的语义命名、参数方向/用途、结构体字段、类型归一、双语注释与算法说明。
+- 命名只依据已观察事实（字符串字面量、唯一被调用者、参数类型、循环/内存副作用、decompiler 符号）；证据不足时保留原名并记录原因，不强行命名。
+- 行为保持由结构保证：精炼只改标识符并前插注释，前后 token 骨架必须完全一致，否则 `REFINEMENT_SAFETY` 拒绝输出。
+- 原始伪代码与 `pseudocodeSha256Before/After` 双份留档；所有改名写入 `appliedRenames`，跳过的写入 `skippedRenames` 并附原因。
+- 模型只接收脱敏静态事实，提案仍需通过标识符/C 关键字/冲突检查，且一律标为 `INFERENCE`。
+- 入口：`POST /api/tasks/:id/refinement`（读取已校验 SHA-256 的 Program IR 工件，不修改存储）与 Autopilot `code:refine` 工具。
+- 限制：不重新证明行为等价（须配合 `@reverse/reconstruction` 差分向量）；未识别语义一律保留原名。
+
 ## 发布门禁
 
 - `Tag = Build = Acceptance Commit`。
