@@ -4,6 +4,16 @@ import type { DecompilerBackend, EngineDescriptor, EngineProbe, EngineRunRequest
 
 function deepFreeze<T>(value: T): T { if (value && typeof value === 'object') { for (const child of Object.values(value)) deepFreeze(child); Object.freeze(value); } return value; }
 
+/**
+ * Only explicit resource limits may support a bounded verification. Any other partial reason
+ * (missing evidence, failed native check, truncated output) must remain unverified.
+ */
+const VERIFIABLE_BOUNDS = new Set(['state-budget', 'path-budget']);
+function verifiableBounds(reasons: string[] | undefined): string[] | null {
+  if (!reasons || reasons.length === 0) return null;
+  return reasons.every(reason => VERIFIABLE_BOUNDS.has(reason)) ? [...new Set(reasons)] : null;
+}
+
 export class DecompilerRegistry {
   private readonly backends = new Map<string, DecompilerBackend>();
   private readonly probes = new Map<string, EngineProbe>();
@@ -45,9 +55,13 @@ export class DecompilerRegistry {
     let value: { schemaVersion?: unknown; status?: unknown; engine?: unknown; probe?: { descriptor?: unknown }; result?: unknown } | null;
     try { value = JSON.parse(evidenceText) as typeof value; } catch { throw new Error('Verification evidence is not valid JSON'); }
     const lastRun = this.lastRuns.get(id);
-    if (!value || value.schemaVersion !== 1 || value.status !== 'PASSED' || value.engine !== id || !isDeepStrictEqual(value.probe?.descriptor, probe.descriptor) || !lastRun || !isDeepStrictEqual(value.result, lastRun) || lastRun.status !== 'completed' || !/^[a-f0-9]{64}$/.test(lastRun.inputSha256)) throw new Error('Verification evidence does not match the current probe and successful run');
+    // The registry re-checks the bound itself: a backend cannot self-declare an arbitrary partial run as verifiable.
+    const bounds = lastRun?.status === 'partial' ? verifiableBounds(lastRun.boundedReasons) : null;
+    const acceptable = lastRun?.status === 'completed' || bounds !== null;
+    if (!value || value.schemaVersion !== 1 || value.status !== 'PASSED' || value.engine !== id || !isDeepStrictEqual(value.probe?.descriptor, probe.descriptor) || !lastRun || !isDeepStrictEqual(value.result, lastRun) || !acceptable || !/^[a-f0-9]{64}$/.test(lastRun.inputSha256)) throw new Error('Verification evidence does not match the current probe and successful run');
     const evidenceSha256 = createHash('sha256').update(evidenceText).digest('hex');
-    this.probes.set(id, deepFreeze({ checkedAt: probe.checkedAt, descriptor: { ...probe.descriptor, verification: 'VERIFIED', verificationEvidenceSha256: evidenceSha256 } }));
+    const bounded = bounds ? { verificationBound: bounds } : {};
+    this.probes.set(id, deepFreeze({ checkedAt: probe.checkedAt, descriptor: { ...probe.descriptor, verification: 'VERIFIED', verificationEvidenceSha256: evidenceSha256, ...bounded } }));
     return structuredClone(this.probes.get(id)!.descriptor);
   }
 

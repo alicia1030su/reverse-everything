@@ -51,6 +51,28 @@ describe('decompiler engine registry', () => {
     expect(registry.get('class-based').verification).toBe('UNVERIFIED');
   });
 
+  it('allows only declared resource bounds to verify a partial run', async () => {
+    const registry = new DecompilerRegistry();
+    const bounded = fake('bounded'); bounded.run = async () => ({ status: 'partial', inputSha256: 'b'.repeat(64), payload: { paths: [] }, limitations: ['state budget reached'], boundedReasons: ['state-budget'] });
+    registry.register(bounded); const [boundedProbe] = await registry.probe('bounded');
+    const boundedRun = await registry.run('bounded', { kind: 'ghidra', context: {} });
+    expect(boundedProbe!.descriptor.verification).toBe('UNVERIFIED');
+    const descriptor = registry.verifyEvidence('bounded', JSON.stringify({ schemaVersion: 1, status: 'PASSED', engine: 'bounded', probe: boundedProbe, result: boundedRun }));
+    expect(descriptor.verification).toBe('VERIFIED'); expect(descriptor.verificationBound).toEqual(['state-budget']);
+
+    const unbounded = new DecompilerRegistry();
+    const failing = fake('unbounded'); failing.run = async () => ({ status: 'partial', inputSha256: 'd'.repeat(64), payload: {}, limitations: ['no verified paths'] });
+    unbounded.register(failing); const [probe] = await unbounded.probe('unbounded');
+    const run = await unbounded.run('unbounded', { kind: 'ghidra', context: {} });
+    expect(() => unbounded.verifyEvidence('unbounded', JSON.stringify({ schemaVersion: 1, status: 'PASSED', engine: 'unbounded', probe, result: run }))).toThrow(/does not match/);
+
+    const forged = new DecompilerRegistry();
+    const liar = fake('forged'); liar.run = async () => ({ status: 'partial', inputSha256: 'e'.repeat(64), payload: {}, limitations: ['native verification failed'], boundedReasons: ['native-verification'] });
+    forged.register(liar); const [forgedProbe] = await forged.probe('forged');
+    const forgedRun = await forged.run('forged', { kind: 'ghidra', context: {} });
+    expect(() => forged.verifyEvidence('forged', JSON.stringify({ schemaVersion: 1, status: 'PASSED', engine: 'forged', probe: forgedProbe, result: forgedRun }))).toThrow(/does not match/);
+  });
+
   it('keeps angr symbolic execution distinct from decompilation', async () => {
     const registry = new DecompilerRegistry(); const ghidra = new GhidraBackend(); const angr = new AngrBackend(); registry.register(ghidra); registry.register(angr);
     expect(registry.get('angr').kind).toBe('symbolic-execution');

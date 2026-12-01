@@ -24,6 +24,8 @@ export interface EngineDescriptor {
   verification: EngineVerification;
   detail: string;
   verificationEvidenceSha256?: string;
+  /** Present when verification rests on an explicitly bounded run instead of exhaustive exploration. */
+  verificationBound?: string[];
 }
 
 export interface EngineProbe {
@@ -45,6 +47,8 @@ export interface EngineRunResult {
   inputSha256: string;
   payload: unknown;
   limitations: string[];
+  /** Resource bounds that stopped exploration. Only known bounds may support a bounded verification. */
+  boundedReasons?: string[];
   error?: string;
 }
 

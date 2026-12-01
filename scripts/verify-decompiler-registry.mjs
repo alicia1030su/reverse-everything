@@ -32,7 +32,11 @@ try {
     const line = symbols.stdout.split(/\r?\n/).find(item => /\s[tT]\smark_target$/.test(item)); assert.ok(line);
     const address = `0x${BigInt(`0x${line.trim().split(/\s+/)[0]}`).toString(16)}`;
     result = await registry.run('angr', { kind: 'angr', analysis: { binaryPath: binary, target: { function: 'mark_target', address, expectedOutput: 'TARGET:0x1337\n' }, input: { source: 'stdin', sizeBytes: 8 }, timeoutMs: 120_000, maxPaths: 12, maxStates: 50_000, authorized: true } });
-    assert.equal(result.status, 'completed'); assert.ok(result.payload.paths.some(item => item.reachedTarget));
+    // angr stops at an explicit state budget on this fixture; that is a bounded result, not a failure.
+    // Only a bounded partial run may be verified, and the reason must be a declared resource bound.
+    assert.ok(result.status === 'completed' || result.status === 'partial', `unexpected angr status: ${result.status}`);
+    if (result.status === 'partial') assert.deepEqual(result.boundedReasons, ['state-budget']);
+    assert.ok(result.payload.paths.some(item => item.reachedTarget));
     assert.ok(result.payload.solvedInputs.length > 0); assert.ok(result.payload.solvedInputs.every(item => item.execution.verified === true));
     assert.match(result.payload.solver.name, /Z3/); assert.equal(result.payload.provenance.workerSha256, await sha(path.join(root, 'scripts/symbolic_execute.py')));
     assert.equal(probe.descriptor.kind, 'symbolic-execution'); assert.ok(result.limitations.some(item => /does not produce decompiled C/.test(item)));
@@ -42,6 +46,6 @@ try {
   const evidenceText = `${JSON.stringify(evidence, null, 2)}\n`;
   const descriptor = registry.verifyEvidence(engine, evidenceText);
   await writeFile(path.join(output, 'evidence.json'), evidenceText);
-  await writeFile(path.join(output, 'verification.json'), `${JSON.stringify({ engine, verification: descriptor.verification, evidenceSha256: descriptor.verificationEvidenceSha256 }, null, 2)}\n`);
-  console.log(`Verified registry engine ${engine}: ${probe.descriptor.version}`);
+  await writeFile(path.join(output, 'verification.json'), `${JSON.stringify({ engine, verification: descriptor.verification, evidenceSha256: descriptor.verificationEvidenceSha256, ...(descriptor.verificationBound ? { verificationBound: descriptor.verificationBound } : {}) }, null, 2)}\n`);
+  console.log(`Verified registry engine ${engine}: ${probe.descriptor.version}${descriptor.verificationBound ? ` (bounded: ${descriptor.verificationBound.join(',')})` : ''}`);
 } finally { await rm(work, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); }

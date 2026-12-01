@@ -19,6 +19,13 @@ async function ghidraVersion(): Promise<string | undefined> {
 
 async function hashFile(file: string): Promise<string> { const hash = createHash('sha256'); for await (const chunk of (await open(file)).createReadStream()) hash.update(chunk); return hash.digest('hex'); }
 
+/**
+ * Symbolic exploration stops at explicit resource limits. These reasons are resource bounds, not
+ * missing or failed evidence, so a run that ends here can still be verified as a bounded result.
+ * Anything else (native-verification, evidence-truncated, output-budget) must stay unverified.
+ */
+const BOUNDED_SYMBOLIC_REASONS = new Set(['state-budget', 'path-budget']);
+
 export class GhidraBackend implements DecompilerBackend {
   readonly descriptor = {
     id: 'ghidra', name: 'Ghidra Headless', kind: 'decompiler' as const, license: 'Apache-2.0',
@@ -72,12 +79,13 @@ export class AngrBackend implements DecompilerBackend {
     return { available: result.ok, ...(version ? { version } : {}), detail: result.ok ? `angr ${version}; symbolic execution only, not a decompiler` : `angr unavailable: ${result.output.slice(0, 300)}` };
   }
 
-  async run(request: EngineRunRequest): Promise<{ status: 'completed' | 'partial' | 'error' | 'blocked'; inputSha256: string; payload: unknown; limitations: string[] }> {
+  async run(request: EngineRunRequest): Promise<{ status: 'completed' | 'partial' | 'error' | 'blocked'; inputSha256: string; payload: unknown; limitations: string[]; boundedReasons?: string[] }> {
     if (request.kind !== 'angr') throw new Error('angr backend requires an angr request');
     const analysis = request.analysis as SymbolicAnalysisRequest;
     if (analysis.authorized !== true) return { status: 'blocked', inputSha256: 'UNKNOWN', payload: null, limitations: ['Target authorization was not granted'] };
     const result = await this.engine.analyze(analysis);
-    return { status: result.status === 'completed' ? 'completed' : result.status === 'partial' || result.status === 'timeout' ? 'partial' : 'error', inputSha256: result.provenance.binarySha256, payload: result, limitations: [...result.limitations, 'angr performs symbolic execution; it does not produce decompiled C source'] };
+    const boundedReasons = (result as { partialReasons?: string[] }).partialReasons?.filter(reason => BOUNDED_SYMBOLIC_REASONS.has(reason));
+    return { status: result.status === 'completed' ? 'completed' : result.status === 'partial' || result.status === 'timeout' ? 'partial' : 'error', inputSha256: result.provenance.binarySha256, payload: result, ...(boundedReasons?.length ? { boundedReasons } : {}), limitations: [...result.limitations, 'angr performs symbolic execution; it does not produce decompiled C source'] };
   }
 }
 
