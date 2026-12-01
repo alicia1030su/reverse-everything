@@ -98,6 +98,14 @@
 - 禁止多数投票、最长伪代码选择和引擎声誉排序；只有证据严格占优才选择，否则 `CONFLICT/UNKNOWN`。
 - ABI 关键字段未解决时 reconstruction 继续 fail-closed；融合不改变 Program IR v2 schema。
 
+## Wave 10：Program IR V3（开发中）
+
+- 保留 v2 CFG、reaching definitions、数据流与跨函数调用效果，只做增量扩展。
+- 新增版本化类型图、签名、表达式、数据依赖、反编译证据、行为验证、导入与工件集合。
+- v1/v2 继续可读；V3 校验类型引用与无环、签名/表达式所有权、依赖端点、伪代码哈希、行为证据和来源引用。
+- 旧字符串类型升级为 `opaque`、旧签名升级为 `raw-only`、P-Code 升级为 `raw-only` 表达式，不猜测结构体布局或行为结论。
+- Autopilot 语义查询按能力接受 v2/v3；`SAMPLE_EQUIVALENT` 不得升级为完整等价证明。
+
 ## 发布门禁
 
 - `Tag = Build = Acceptance Commit`。

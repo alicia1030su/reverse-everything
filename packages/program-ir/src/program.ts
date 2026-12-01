@@ -1,4 +1,5 @@
 import type { BasicBlockIr, EvidenceKind, EvidenceRef, FunctionIr, ProgramIr, ProgramStats } from './types.js';
+import { assertProgramIrV3 } from './v3-validate.js';
 
 export class ProgramIrError extends Error {
   constructor(message: string) { super(message); this.name = 'ProgramIrError'; }
@@ -13,8 +14,8 @@ export function requireRef<T extends { id: string }>(items: T[], id: string, lab
 const evidenceKinds = new Set<EvidenceKind>(['EVIDENCE', 'INFERENCE', 'UNKNOWN', 'VERIFIED']);
 
 export function assertProgramIr(program: ProgramIr, options: { allowPartial?: boolean } = {}): void {
-  if (program.schemaVersion !== 1 && program.schemaVersion !== 2) throw new ProgramIrError('Unsupported Program IR schema');
-  if (program.schemaVersion === 2 && (!Array.isArray(program.dataflow) || !Array.isArray(program.summaries))) throw new ProgramIrError('Schema v2 requires dataflow and summaries');
+  if (program.schemaVersion !== 1 && program.schemaVersion !== 2 && program.schemaVersion !== 3) throw new ProgramIrError('Unsupported Program IR schema');
+  if (program.schemaVersion >= 2 && (!Array.isArray(program.dataflow) || !Array.isArray(program.summaries))) throw new ProgramIrError('Schema v2 requires dataflow and summaries');
   const partial = options.allowPartial === true;
   if (!program.id) throw new ProgramIrError('Program id is required');
   if (!partial && !program.provenance) throw new ProgramIrError('Program provenance is required');
@@ -26,7 +27,7 @@ export function assertProgramIr(program: ProgramIr, options: { allowPartial?: bo
     if (provenance.commit !== undefined && !/^[a-f0-9]{40}$/i.test(provenance.commit)) throw new ProgramIrError('Program commit is invalid');
   }
   const ids = new Map<string, number>();
-  for (const collection of [program.functions, program.blocks, program.instructions, program.variables, program.calls, program.data, program.xrefs, program.evidence, program.hypotheses, ...(program.schemaVersion === 2 ? [program.dataflow!, program.summaries!, ...(program.memoryAccesses ? [program.memoryAccesses] : []), ...(program.typeInferences ? [program.typeInferences] : []), ...(program.callEffects ? [program.callEffects] : []), ...(program.loops ? [program.loops] : []), ...(program.indirectCalls ? [program.indirectCalls] : [])] : [])]) {
+  for (const collection of [program.functions, program.blocks, program.instructions, program.variables, program.calls, program.data, program.xrefs, program.evidence, program.hypotheses, ...(program.schemaVersion >= 2 ? [program.dataflow!, program.summaries!, ...(program.memoryAccesses ? [program.memoryAccesses] : []), ...(program.typeInferences ? [program.typeInferences] : []), ...(program.callEffects ? [program.callEffects] : []), ...(program.loops ? [program.loops] : []), ...(program.indirectCalls ? [program.indirectCalls] : []), ...(program.schemaVersion === 3 ? [program.types!, program.signatures!, program.expressions!, program.dependencies!, program.decompilations!, program.behaviorVerifications!, program.imports!, program.artifacts!] : [])] : [])]) {
     for (const item of collection) ids.set(item.id, (ids.get(item.id) ?? 0) + 1);
   }
   for (const [id, count] of ids) if (count !== 1) throw new ProgramIrError(`Duplicate IR id: ${id}`);
@@ -160,10 +161,11 @@ export function assertProgramIr(program: ProgramIr, options: { allowPartial?: bo
     if (hypothesis.kindEvidence !== 'INFERENCE' && hypothesis.kindEvidence !== 'UNKNOWN') throw new ProgramIrError(`Hypothesis ${hypothesis.id} cannot be promoted to fact`);
     for (const id of hypothesis.evidenceIds) requireRef(program.evidence, id, 'hypothesis evidence');
   }
+  if (program.schemaVersion === 3) assertProgramIrV3(program);
 }
 
 export function programStats(program: ProgramIr): ProgramStats {
-  return {
+  const stats: ProgramStats = {
     functions: program.functions.length,
     internalFunctions: program.functions.filter(fn => !fn.external).length,
     externalFunctions: program.functions.filter(fn => fn.external).length,
@@ -183,6 +185,8 @@ export function programStats(program: ProgramIr): ProgramStats {
     loops: program.loops?.length ?? 0,
     indirectCalls: program.indirectCalls?.length ?? 0,
   };
+  if (program.schemaVersion === 3) Object.assign(stats, { types: program.types!.length, signatures: program.signatures!.length, expressions: program.expressions!.length, dependencies: program.dependencies!.length, decompilations: program.decompilations!.length, behaviorVerifications: program.behaviorVerifications!.length });
+  return stats;
 }
 
 export function functionById(program: ProgramIr, id: string): FunctionIr { return requireRef(program.functions, id, 'function'); }
