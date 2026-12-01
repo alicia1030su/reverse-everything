@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
-import { assertProgramIr, ghidraMetadataToProgram, inferSemanticHypotheses, ProgramQuery, programStats, upgradeProgramIrToV2, type GhidraProgramInput } from '@reverse/program-ir';
+import { assertProgramIr, ghidraMetadataToProgram, inferSemanticHypotheses, ProgramQuery, programStats, upgradeProgramIrToV2, upgradeProgramIrToV3, type GhidraProgramInput } from '@reverse/program-ir';
 
 async function fixture(): Promise<GhidraProgramInput> {
   return JSON.parse(await readFile('tests/fixtures/program-ir/ghidra-metadata.json', 'utf8')) as GhidraProgramInput;
@@ -88,6 +88,35 @@ describe('Program IR', () => {
     expect(query.indirectCalls('main')).toEqual([expect.objectContaining({ resolved: false, kindEvidence: 'UNKNOWN' })]);
     expect(query.defUseChain('sum_bytes', 'sum').length).toBeGreaterThan(0);
     expect(query.useDefChain('sum_bytes', 'sum').length).toBeGreaterThan(0);
+  });
+
+  it('upgrades to v3 without changing v2 semantics and adds traceable raw projections', async () => {
+    const base = upgradeProgramIrToV2(ghidraMetadataToProgram(await fixture(), 'v3-fixture'));
+    base.provenance = { inputSha256: 'a'.repeat(64), analyzer: 'fixture', analyzerVersion: '1', environment: 'test', generatedAt: '2026-01-01T00:00:00.000Z' };
+    const before = new ProgramQuery(base).defUseChain('sum_bytes', 'sum');
+    const v3 = upgradeProgramIrToV3(base); assertProgramIr(v3);
+    expect(v3.schemaVersion).toBe(3); expect(v3.types?.every(type => type.kind === 'opaque')).toBe(true);
+    expect(v3.signatures?.every(signature => signature.parseStatus === 'raw-only')).toBe(true);
+    expect(v3.expressions).toHaveLength(base.instructions.length); expect(v3.dependencies).toHaveLength(base.dataflow!.length);
+    expect(v3.decompilations?.length).toBeGreaterThan(0); expect(v3.imports).toHaveLength(1); expect(v3.artifacts).toHaveLength(2);
+    expect(new ProgramQuery(v3).defUseChain('sum_bytes', 'sum')).toEqual(before);
+    expect(upgradeProgramIrToV3(v3)).toEqual(v3);
+    expect(programStats(base)).not.toHaveProperty('types');
+  });
+
+  it('rejects v3 type cycles, pseudocode hash drift and false equivalence claims', async () => {
+    const base = upgradeProgramIrToV2(ghidraMetadataToProgram(await fixture(), 'v3-invalid'));
+    base.provenance = { inputSha256: 'a'.repeat(64), analyzer: 'fixture', analyzerVersion: '1', environment: 'test', generatedAt: '2026-01-01T00:00:00.000Z' };
+    const cycle = upgradeProgramIrToV3(base); cycle.types![0]!.kind = 'pointer'; cycle.types![0]!.definition = { kind: 'pointer', targetTypeId: cycle.types![0]!.id };
+    expect(() => assertProgramIr(cycle)).toThrow(/cycle/);
+    const hash = upgradeProgramIrToV3(base); hash.decompilations![0]!.pseudocodeSha256 = 'b'.repeat(64);
+    expect(() => assertProgramIr(hash)).toThrow(/hash mismatch/);
+    const behavior = upgradeProgramIrToV3(base); behavior.behaviorVerifications = [{ id: 'behavior:1', status: 'SAMPLE_EQUIVALENT', method: 'differential-execution', subjectSha256: 'a'.repeat(64), programIrSha256: 'b'.repeat(64), testSetSha256: 'c'.repeat(64), testCount: 1, environment: 'test', sandbox: { status: 'enclosed' }, completeEquivalenceProven: true, kindEvidence: 'VERIFIED', evidenceIds: [], limitations: [] } as never];
+    expect(() => assertProgramIr(behavior)).toThrow(/Invalid behavior/);
+    const unsupported = upgradeProgramIrToV3(base); unsupported.behaviorVerifications = [{ id: 'behavior:2', status: 'SUPPORTED', method: 'unit-test', subjectSha256: 'a'.repeat(64), programIrSha256: 'b'.repeat(64), testSetSha256: 'c'.repeat(64), testCount: 0, environment: 'test', sandbox: { status: 'not-required' }, completeEquivalenceProven: false, kindEvidence: 'INFERENCE', evidenceIds: [], limitations: [] }];
+    expect(() => assertProgramIr(unsupported)).toThrow(/lacks evidence/);
+    const recursive = upgradeProgramIrToV3(base); const node = recursive.types![0]!; node.kind = 'struct'; node.definition = { kind: 'struct', fields: [{ id: 'field:next', name: 'next', typeId: 'type:node-pointer', offsetBits: 0 }] }; recursive.types!.push({ id: 'type:node-pointer', moduleId: node.moduleId, name: 'Node *', revision: 1, kind: 'pointer', definition: { kind: 'pointer', targetTypeId: node.id }, kindEvidence: 'EVIDENCE', evidenceIds: [] });
+    expect(() => assertProgramIr(recursive)).not.toThrow();
   });
 
   it('does not invent reaching definitions across mutually exclusive branches', async () => {

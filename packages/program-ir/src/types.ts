@@ -9,6 +9,12 @@ export interface EvidenceRef {
   source: string;
   locator: string;
   summary: string;
+  artifactId?: string;
+  importId?: string;
+  jsonPointer?: string;
+  derivedFromEvidenceIds?: string[];
+  transformation?: string;
+  observedAt?: string;
 }
 
 export interface InstructionIr {
@@ -20,6 +26,9 @@ export interface InstructionIr {
   bytes?: string;
   pcode?: string[];
   pcodeStatus: PcodeStatus;
+  importId?: string;
+  sourceOffset?: number;
+  decoder?: { name: string; version: string };
   evidenceIds: string[];
 }
 
@@ -42,6 +51,8 @@ export interface VariableIr {
   dataType: string;
   storage?: string;
   parameterIndex?: number;
+  moduleId?: string;
+  typeId?: string;
   evidenceIds: string[];
 }
 
@@ -61,6 +72,8 @@ export interface FunctionIr {
   calleeIds: string[];
   callerIds: string[];
   pseudocode?: string;
+  moduleId?: string;
+  signatureId?: string;
   evidenceIds: string[];
 }
 
@@ -80,6 +93,8 @@ export interface DataItemIr {
   value?: string;
   dataType?: string;
   size?: number;
+  moduleId?: string;
+  typeId?: string;
   evidenceIds: string[];
 }
 
@@ -198,17 +213,74 @@ export interface ProgramProvenance {
   commit?: string;
   generatedAt?: string;
   environment?: string;
+  parentProgramIrSha256?: string;
+  sourceImportIds?: string[];
+  pipeline?: Array<{ name: string; version: string; inputSha256: string; outputSha256: string }>;
+}
+
+export interface TypeIr {
+  id: string; moduleId: string; name: string; revision: number; supersedesId?: string;
+  kind: 'primitive' | 'pointer' | 'struct' | 'union' | 'array' | 'enum' | 'function' | 'typedef' | 'opaque' | 'unknown';
+  sizeBits?: number; alignBits?: number; rawType?: string;
+  definition: { kind: 'primitive'; standardName: string } | { kind: 'pointer' | 'array' | 'typedef'; targetTypeId: string; count?: string | number } | { kind: 'struct' | 'union'; fields: Array<{ id: string; name: string; typeId: string; offsetBits: number }> } | { kind: 'enum'; baseTypeId: string; members: Array<{ name: string; value: string }> } | { kind: 'function'; signatureId: string } | { kind: 'opaque' | 'unknown' };
+  kindEvidence: EvidenceKind; evidenceIds: string[];
+}
+
+export interface SignatureIr {
+  id: string; moduleId: string; functionId: string; revision: number; supersedesId?: string;
+  raw: string; canonical: string; returnTypeId?: string; parameterTypeIds: string[]; callingConvention?: string; variadic?: boolean; parseStatus: 'structured' | 'raw-only';
+  kindEvidence: EvidenceKind; evidenceIds: string[];
+}
+
+export interface ExpressionIr {
+  id: string; moduleId?: string; functionId: string; blockId: string; instructionId: string;
+  dialect: 'ghidra-pcode-v1' | 'vex-v1' | 'c-ast-v1' | 'unknown'; op: string; pcodeIndex?: number;
+  operands: Array<{ kind: 'variable' | 'temporary' | 'constant' | 'memory' | 'function'; id?: string; name?: string; text: string; typeId?: string; widthBits?: number; addressSpace?: string }>;
+  rawText: string; canonicalText?: string; typeId?: string; parseStatus: 'structured' | 'raw-only'; kindEvidence: EvidenceKind; evidenceIds: string[];
+}
+
+export interface DataDependencyIr {
+  id: string; moduleId?: string; functionId: string; scope: 'intraprocedural' | 'interprocedural'; kind: 'def-use' | 'memory-address' | 'call-argument' | 'call-return' | 'global';
+  source: { kind: 'instruction' | 'expression' | 'variable' | 'memory' | 'parameter' | 'return'; id?: string; instructionId?: string; expressionId?: string; variableId?: string; name?: string; address?: string; parameterIndex?: number };
+  target: { kind: 'instruction' | 'expression' | 'variable' | 'memory' | 'parameter' | 'return'; id?: string; instructionId?: string; expressionId?: string; variableId?: string; name?: string; address?: string; parameterIndex?: number };
+  callSiteId?: string; kindEvidence: EvidenceKind; evidenceIds: string[];
+}
+
+export interface DecompilationIr {
+  id: string; moduleId: string; functionId: string; importId: string; engine: string; engineVersion: string;
+  status: 'available' | 'partial' | 'failed' | 'unavailable'; pseudocode?: string; pseudocodeSha256?: string; rawArtifactId?: string;
+  kindEvidence: EvidenceKind; evidenceIds: string[]; limitations: string[];
+}
+
+export interface BehaviorVerificationIr {
+  id: string; moduleId?: string; functionId?: string; hypothesisId?: string;
+  status: 'SUPPORTED' | 'REFUTED' | 'INCONCLUSIVE' | 'SAMPLE_EQUIVALENT' | 'FAILED' | 'BLOCKED';
+  method: 'differential-execution' | 'dynamic-trace' | 'symbolic' | 'unit-test' | 'other';
+  subjectSha256: string; programIrSha256: string; testSetSha256: string; testCount: number; reportArtifactId?: string;
+  environment: string; sandbox: { status: 'enclosed' | 'not-required' | 'missing'; mechanism?: string }; completeEquivalenceProven: false;
+  kindEvidence: EvidenceKind; evidenceIds: string[]; limitations: string[];
+}
+
+export interface ImportIr {
+  id: string; engine: string; engineVersion: string; runId: string; inputSha256: string; inputArtifactId?: string;
+  rawPayloadSha256: string; rawArtifactId?: string; programIrSchemaVersion: number; status: 'completed' | 'partial' | 'error' | 'blocked';
+  importedAt: string; limitations: string[]; evidenceIds: string[];
+}
+
+export interface ArtifactIr {
+  id: string; kind: 'input-binary' | 'raw-engine-output' | 'decompiler-output' | 'test-report' | 'trace' | 'other';
+  sha256: string; mediaType: string; sizeBytes: number; locator: string;
 }
 
 export interface ProgramIr {
-  schemaVersion: 1 | 2;
+  schemaVersion: 1 | 2 | 3;
   id: string;
   provenance?: ProgramProvenance;
   format: string;
   architecture: string;
   compilerSpec: string;
   imageBase: string;
-  modules: Array<{ id: string; name: string; evidenceIds: string[] }>;
+  modules: Array<{ id: string; name: string; evidenceIds: string[]; kind?: 'binary' | 'shared-library' | 'object' | 'firmware-component' | 'unknown'; format?: string; architecture?: string; imageBase?: string; functionIds?: string[]; typeIds?: string[] }>;
   functions: FunctionIr[];
   blocks: BasicBlockIr[];
   instructions: InstructionIr[];
@@ -225,6 +297,14 @@ export interface ProgramIr {
   callEffects?: CallEffectIr[];
   loops?: LoopIr[];
   indirectCalls?: IndirectCallIr[];
+  types?: TypeIr[];
+  signatures?: SignatureIr[];
+  expressions?: ExpressionIr[];
+  dependencies?: DataDependencyIr[];
+  decompilations?: DecompilationIr[];
+  behaviorVerifications?: BehaviorVerificationIr[];
+  imports?: ImportIr[];
+  artifacts?: ArtifactIr[];
   limitations: string[];
 }
 
@@ -258,4 +338,10 @@ export interface ProgramStats {
   callEffects?: number;
   loops?: number;
   indirectCalls?: number;
+  types?: number;
+  signatures?: number;
+  expressions?: number;
+  dependencies?: number;
+  decompilations?: number;
+  behaviorVerifications?: number;
 }

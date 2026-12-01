@@ -70,47 +70,47 @@ function query(program: ProgramIr, operation: Operation, input: JsonObject): Jso
     case 'back-edges': return { items: query.backEdges() };
     case 'instruction-pcode': return { items: query.instructionPcode(requiredString(input, 'functionId'), limit) };
     case 'dataflow': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('dataflow 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('dataflow 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.dataflow(requiredString(input, 'functionId')).slice(0, limit) };
     }
     case 'definitions': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('definitions 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('definitions 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.definitions(requiredString(input, 'functionId'), requiredString(input, 'variable')).slice(0, limit) };
     }
     case 'uses': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('uses 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('uses 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.uses(requiredString(input, 'functionId'), requiredString(input, 'variable')).slice(0, limit) };
     }
     case 'summary': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('summary 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('summary 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { ...query.summary(requiredString(input, 'functionId')) };
     }
     case 'def-use-chain': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('def-use-chain 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('def-use-chain 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.defUseChain(requiredString(input, 'functionId'), requiredString(input, 'variable')).slice(0, limit) };
     }
     case 'use-def-chain': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('use-def-chain 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('use-def-chain 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.useDefChain(requiredString(input, 'functionId'), requiredString(input, 'variable')).slice(0, limit) };
     }
     case 'memory-accesses': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('memory-accesses 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('memory-accesses 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.memoryAccesses(requiredString(input, 'functionId')).slice(0, limit) };
     }
     case 'type-inferences': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('type-inferences 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('type-inferences 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.typeInferences(requiredString(input, 'functionId')).slice(0, limit) };
     }
     case 'call-effects': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('call-effects 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('call-effects 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.callEffects(requiredString(input, 'functionId')).slice(0, limit) };
     }
     case 'loops': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('loops 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('loops 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.loops(requiredString(input, 'functionId')).slice(0, limit) };
     }
     case 'indirect-calls': {
-      if (program.schemaVersion !== 2) throw new AutopilotError('indirect-calls 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
+      if (program.schemaVersion < 2) throw new AutopilotError('indirect-calls 查询需要 Program IR Schema v2', 'TOOL_INPUT_INVALID', 422);
       return { items: query.indirectCalls(requiredString(input, 'functionId')).slice(0, limit) };
     }
     case 'hypotheses': return { items: program.hypotheses };
