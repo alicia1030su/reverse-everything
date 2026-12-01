@@ -90,6 +90,14 @@
 - 每个引擎声明格式、架构、IR、输出、许可证、商业属性、目标执行与内存需求；未探测保持 `UNAVAILABLE/BLOCKED`。
 - 新增真实 Registry 验收脚本，并接入现有 Ghidra 与 angr 工作流；安装成功本身不标记 `VERIFIED`。
 
+## Wave 9：多引擎反编译结果融合（开发中）
+
+- 新增侧车融合契约，不合并或覆盖各引擎原始 `ProgramIr`；每个 run 保存原始 payload 与 SHA-256。
+- 以输入哈希和规范化函数入口建立跨引擎身份，分别解析签名、类型、CFG、P-Code 表达式和伪代码。
+- 所有字段候选绑定 `runId + JSON Pointer`；规范化后一致才接受，冲突时保留全部候选。
+- 禁止多数投票、最长伪代码选择和引擎声誉排序；只有证据严格占优才选择，否则 `CONFLICT/UNKNOWN`。
+- ABI 关键字段未解决时 reconstruction 继续 fail-closed；融合不改变 Program IR v2 schema。
+
 ## 发布门禁
 
 - `Tag = Build = Acceptance Commit`。
