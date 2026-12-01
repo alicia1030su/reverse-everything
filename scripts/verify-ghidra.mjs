@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertProgramIr, programStats } from '@reverse/program-ir';
+import { createDefaultRegistry } from '@reverse/decompiler';
 
 const ROOT = process.cwd();
 const ARCHIVE_NAME = 'ghidra_12.2_PUBLIC_20261016.zip';
@@ -207,6 +208,14 @@ async function analyzeFixture(format, binary, binarySha256, work, adapter) {
     { name: 'Program IR references and stats validated', passed: irValid, observed: result.programIrStats },
     { name: 'inventories and process output were not truncated', passed: !metadata.truncated && !result.outputTruncated },
   ];
+  const registry = createDefaultRegistry(); const [probe] = await registry.probe('ghidra');
+  const engineResult = await registry.run('ghidra', { kind: 'ghidra', context: ctx });
+  checks.push({ name: 'unified registry validation passed', passed: engineResult.status === 'completed' && engineResult.inputSha256 === binarySha256, observed: { status: engineResult.status, inputSha256: engineResult.inputSha256 } });
+  const registryEvidence = { schemaVersion: 1, status: checks.every(check => check.passed) ? 'PASSED' : 'FAILED', engine: 'ghidra', probe, result: engineResult };
+  const registryText = `${JSON.stringify(registryEvidence, null, 2)}\n`;
+  const descriptor = checks.every(check => check.passed) ? registry.verifyEvidence('ghidra', registryText) : null;
+  await writeFile(path.join(OUTPUT_DIR, `${format}-registry-evidence.json`), registryText, 'utf8');
+  await writeFile(path.join(OUTPUT_DIR, `${format}-registry-verification.json`), `${JSON.stringify({ descriptor }, null, 2)}\n`, 'utf8');
   return { format, binary: name, sha256: binarySha256, passed: checks.every(check => check.passed), checks, observed: { format: metadata.format, architecture: metadata.architecture, functions: metadata.functions.map(item => item.name), decompiledFunctions: metadata.decompiledFunctions, calls: metadata.calls, strings: metadata.strings, stringReferences: metadata.stringReferences, globals: metadata.globals, xrefs: metadata.xrefs, blockCount: metadata.blockCount, instructionCount: metadata.instructionCount, parameterCount: metadata.parameterCount, localCount: metadata.localCount, programIrStats: result.programIrStats, decompileFailureCount: metadata.decompileFailureCount, truncated: metadata.truncated, limitations: result.limitations } };
 }
 

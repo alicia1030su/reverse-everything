@@ -82,6 +82,14 @@
 - 每轮候选、prompt、构建日志、模型证据与 `.so` 哈希独立保存；通过后导出 CMake 源码/测试工程。
 - 当前验证：契约与证据单测通过；Linux bubblewrap 真实编译/差分集成测试进入 CI。Windows 无 bubblewrap 时明确返回 `BLOCKED`。
 
+## Wave 8：HyperDecompile 多引擎注册架构（开发中）
+
+- 新增 `@reverse/decompiler` 统一 Registry，按格式、架构、引擎类别、资源成本选择，重型执行串行且按需启动。
+- Ghidra 复用现有真实 headless/P-Code/CFG/C 伪代码管线，版本从 `application.properties` 实际探测。
+- angr 以 `symbolic-execution` 类别接入，明确其输出为 VEX 路径/求解输入，不冒充 C 反编译器。
+- 每个引擎声明格式、架构、IR、输出、许可证、商业属性、目标执行与内存需求；未探测保持 `UNAVAILABLE/BLOCKED`。
+- 新增真实 Registry 验收脚本，并接入现有 Ghidra 与 angr 工作流；安装成功本身不标记 `VERIFIED`。
+
 ## 发布门禁
 
 - `Tag = Build = Acceptance Commit`。

@@ -56,7 +56,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with: { ref: ${{ needs.freeze.outputs.commit }}, persist-credentials: false }
+        with:
+          ref: ${{ needs.freeze.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: npm ci --ignore-scripts
@@ -71,7 +73,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with: { ref: ${{ needs.freeze.outputs.commit }}, persist-credentials: false }
+        with:
+          ref: ${{ needs.freeze.outputs.commit }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with: { node-version: 22 }
       - run: npm ci --ignore-scripts
@@ -115,9 +119,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-        with: { ref: ${{ needs.freeze.outputs.commit }}, fetch-depth: 0, persist-credentials: true }
+        with:
+          ref: ${{ needs.freeze.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: true
       - uses: actions/download-artifact@v7
-        with: { name: v010-candidate, path: dist/release }
+        with:
+          name: v010-candidate
+          path: dist/release
       - name: Verify assets and create annotated release
         shell: bash
         env:
