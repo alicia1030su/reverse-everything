@@ -6,6 +6,7 @@ import type { JsonObject } from '@reverse/contracts';
 import { AutopilotError, type ToolDefinition } from './types.js';
 import { registerProgramIrQueryTool } from './program-ir-tool.js';
 import { registerRefinementTool } from './refinement-tool.js';
+import { registerTypeRecoveryTool } from './type-recovery-tool.js';
 import { registerExperimentTools } from './experiment-tools.js';
 import type { ExperimentEngine } from '@reverse/experiments';
 import type { KnowledgeStore } from '@reverse/knowledge';
@@ -153,6 +154,7 @@ export function createDefaultToolRegistry(options: { experiments?: ExperimentEng
   const registry = new ToolRegistry();
   registerProgramIrQueryTool(registry);
   registerRefinementTool(registry);
+  registerTypeRecoveryTool(registry);
   if (options.experiments) registerExperimentTools(registry, options.experiments);
   if (options.knowledge) registerKnowledgeTools(registry, options.knowledge);
   const analyzers: [string, string, string[]][] = [

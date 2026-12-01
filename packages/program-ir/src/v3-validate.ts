@@ -44,7 +44,9 @@ export function assertProgramIrV3(program: ProgramIr): void {
       const d = frame.type.definition; const edges: Array<{ id: string; indirect: boolean }> = [];
       if (d.kind === 'pointer') edges.push({ id: d.targetTypeId, indirect: true });
       else if (d.kind === 'array' || d.kind === 'typedef') edges.push({ id: d.targetTypeId, indirect: false });
-      else if (d.kind === 'struct' || d.kind === 'union') for (const field of d.fields) edges.push({ id: field.typeId, indirect: false });
+      // A pointer field only needs its target declared, so it breaks a by-value layout cycle:
+      // `struct node { struct node *next; }` is legal C and must not be rejected as a cycle.
+      else if (d.kind === 'struct' || d.kind === 'union') for (const field of d.fields) edges.push({ id: field.typeId, indirect: resolvedKind(field.typeId) === 'pointer' });
       else if (d.kind === 'enum') edges.push({ id: d.baseTypeId, indirect: false });
       else if (d.kind === 'function') {
         const signature = signatureMap.get(d.signatureId); if (!signature) fail(`Unresolved signature reference: ${frame.type.id}`);
@@ -53,7 +55,14 @@ export function assertProgramIrV3(program: ProgramIr): void {
       }
       for (const edge of edges) {
         const target = typeMap.get(edge.id); if (!target) fail(`Unresolved type reference: ${frame.type.id}`);
-        if (state.get(target!.id) === 'visiting') { if (edge.indirect && ['struct', 'union', 'function'].includes(resolvedKind(target!.id))) continue; fail(`Type graph cycle: ${target!.id}`); }
+        // A pointer edge may close a cycle only when a composite type takes part in it. That accepts
+        // `struct node { struct node *next; }` and `typedef struct node *p; struct node { p next; }`
+        // while still rejecting a loop made purely of pointer types, which has no final object type.
+        if (state.get(target!.id) === 'visiting') {
+          const compositeInvolved = ['struct', 'union', 'function'];
+          if (edge.indirect && (compositeInvolved.includes(resolvedKind(target!.id)) || compositeInvolved.includes(resolvedKind(frame.type.id)))) continue;
+          fail(`Type graph cycle: ${target!.id}`);
+        }
         if (state.get(target!.id) !== 'visited') stack.push({ type: target! });
       }
     }

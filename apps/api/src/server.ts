@@ -33,6 +33,7 @@ import { AgentRuntime, AutopilotEngine, AutopilotError, type SecretStore } from 
 import { registerAgentRoutes } from './agent-routes.js';
 import { compatibilitySummary, registerCompatibilityRoutes } from './compatibility-routes.js';
 import { registerRefinementRoutes } from './refinement-routes.js';
+import { registerTypeRecoveryRoutes } from './type-recovery-routes.js';
 
 export interface ServerOptions { dataDir?: string; db?: Database; token?: string; webDir?: string; resourceDir?: string; logger?: boolean; backgroundResources?: boolean; rateLimitPerMinute?: number }
 const KINDS: ProjectKind[] = ['website','software','game','security','protocol','hardware','firmware','console'];
@@ -117,6 +118,7 @@ export async function buildServer(options:ServerOptions={}) {
   registerDesktopMetricsRoutes(app,db,retention);
   registerResearchRoutes(app,{db,engine,dataDir,resourceDir});
   registerBinaryDiffRoutes(app,{db});
+  registerTypeRecoveryRoutes(app,{db,compile:process.env.RE_TYPE_RECOVERY_COMPILE!=='0'});
   registerRefinementRoutes(app,{db,model:{
     // Refinement runs on binary-derived data, so it needs the same project consent as any remote AI call.
     authorize:async taskId=>{const task=db.getTask(taskId);if(!task)return false;if(!db.getProject(task.projectId))return false;const row=db.raw.prepare('SELECT remote_ai_allowed,revoked_at,expires_at,allowed_operations_json FROM authorization_scopes WHERE project_id=? ORDER BY created_at DESC LIMIT 1').get(task.projectId) as Record<string,unknown>|undefined;if(!row||row.revoked_at)return false;if(row.expires_at&&Date.parse(String(row.expires_at))<=Date.now())return false;if(row.remote_ai_allowed!==1&&row.remote_ai_allowed!==true)return false;let operations:string[]=[];try{operations=JSON.parse(String(row.allowed_operations_json)) as string[];}catch{return false;}return operations.includes('network-access');},
