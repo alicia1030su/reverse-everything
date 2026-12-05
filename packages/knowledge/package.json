@@ -14,7 +14,8 @@
   },
   "dependencies": {
     "@reverse/contracts": "0.0.9",
-    "@reverse/evidence": "0.0.9"
+    "@reverse/evidence": "0.0.9",
+    "@reverse/program-ir": "0.0.9"
   },
   "devDependencies": {
     "typescript": "5.9.3",
