@@ -1,0 +1,93 @@
+{
+  "fixtures": [
+    {
+      "file": "managed.dll",
+      "kind": "managed-dotnet",
+      "origin": "Microsoft .NET runtime shared framework",
+      "sourcePath": "C:/Program Files/dotnet/shared/Microsoft.NETCore.App/6.0.25/System.Data.dll",
+      "license": "MIT (Microsoft .NET runtime)",
+      "sha256": "9a009bc7fb46dfe255fa1e094e3c2a050ed8beab292ff4c6245ec415e9dcbbe5",
+      "size": 25872,
+      "knownAnswers": {
+        "isDotNet": true,
+        "architecture": "x86",
+        "metadataVersion": "v4.0.30319",
+        "moduleName": "System.Data.dll",
+        "mvid": "873cf7f4-a058-4730-9e4e-b1ea0895fca6",
+        "streams": [
+          "#~",
+          "#Strings",
+          "#US",
+          "#GUID",
+          "#Blob"
+        ],
+        "strongNameSize": 128
+      },
+      "note": "Real third-party assembly. No managed code is executed; only PE/CLI headers and metadata heaps are read."
+    },
+    {
+      "file": "When.class",
+      "kind": "managed-jvm",
+      "origin": "jsr305 3.0.2 (com.google.code.findbugs)",
+      "sourcePath": "javax/annotation/meta/When.class from https://repo1.maven.org/maven2/com/google/code/findbugs/jsr305/3.0.2/jsr305-3.0.2.jar",
+      "license": "Apache-2.0",
+      "sha256": "2a8f8892c3c3bf72c1ba8b0bfe9fd09fe0ad68558954aa36f7aaf8f20eba5104",
+      "size": 1075,
+      "knownAnswers": {
+        "isJvmClass": true,
+        "majorVersion": 49,
+        "minorVersion": 0,
+        "javaVersion": 5,
+        "thisClass": "javax/annotation/meta/When",
+        "superClass": "java/lang/Enum",
+        "sourceFile": "When.java",
+        "kotlinMetadata": false
+      },
+      "note": "Real third-party class file. No bytecode is executed or disassembled."
+    },
+    {
+      "file": "module.wasm",
+      "kind": "wasm",
+      "origin": "clang 23.1.1 --target=wasm32 + ld.lld -flavor wasm",
+      "license": "Apache-2.0 WITH LLVM-exception (LLVM toolchain output)",
+      "sha256": "0f0ca0690e2228a91d2318029e004a4ea251b91098201932d5bd2bcb2091d050",
+      "size": 684,
+      "knownAnswers": {
+        "isWasm": true,
+        "version": 1,
+        "exportedFunction": "f",
+        "producers": "processed-by clang 23.1.1",
+        "moduleName": "module.wasm"
+      },
+      "note": "Deterministic compile of a one-function C source. The module is never executed."
+    },
+    {
+      "file": "module.pyc.bin",
+      "kind": "python-bytecode",
+      "origin": "CPython 3.13 marshal.dumps(compile(...))",
+      "license": "PSF-2.0 (CPython bytecode output)",
+      "sha256": "8bc40e9fa8d892219aec4f25f98c661436a7fa31e59090c54b3bbaa6891f04a2",
+      "size": 778,
+      "knownAnswers": {
+        "isPythonBytecode": true,
+        "magic": 3571,
+        "cpythonVersion": "3.13",
+        "codeObjectCount": 5,
+        "rootName": "<module>",
+        "qualname": "<module>",
+        "filename": "sample.py",
+        "nestedCode": [
+          "add",
+          "inner",
+          "Widget",
+          "method"
+        ]
+      },
+      "note": "Deterministic compile of an inline Python source. The bytecode is never executed."
+    }
+  ],
+  "generatedFixtures": {
+    "note": "All language-matrix fixtures are checked in so the suite does not depend on a host toolchain. DEX bytes are read from the existing tests/fixtures/android/minimal.apk.",
+    "dex": "tests/fixtures/android/minimal.apk classes.dex (sha256 1b428d3c614e07064ec7a7d0947588c442d734e92c736bb87149a8e988c56c65)"
+  }
+}
