@@ -1,6 +1,6 @@
 export * from './compatibility.js';
 export const VERSION = '0.0.9' as const;
-export const SCHEMA_VERSION = 9 as const;
+export const SCHEMA_VERSION = 10 as const;
 export type GameRevivalLevel = 'L0' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7';
 export type GameEvidenceStatus = 'OBSERVED' | 'INFERRED' | 'VERIFIED' | 'UNKNOWN' | 'INACCESSIBLE' | 'NOT_IMPLEMENTED';
 export interface GameProfile { id:string; projectId:string; name:string; genre:string; publisher:string; region:string; clientVersion:string; shutdownDate:string; engine:string; source:string; authorizationScope:string; knownProtocols:string[]; retainedMaterials:string[]; existingImplementations:string[]; level:GameRevivalLevel; unrecoveredFeatures:string[]; rootPath?:string; createdAt:string; updatedAt:string }

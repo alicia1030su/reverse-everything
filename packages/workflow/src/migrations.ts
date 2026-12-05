@@ -217,6 +217,52 @@ CREATE TRIGGER IF NOT EXISTS knowledge_fts_update AFTER UPDATE OF title,content,
   INSERT INTO knowledge_fts(rowid,title,content,tags_json) VALUES (new.rowid,new.title,new.content,new.tags_json);
 END;`;
 
+/**
+ * Schema 10 — program knowledge graph.
+ *
+ * `knowledge_graphs` is the ingest record: it binds a node/edge set to the verified Program IR
+ * artifact it was derived from, so a graph can never be attributed to the wrong binary.
+ * `knowledge_graph_nodes` / `knowledge_graph_edges` hold the entities and relationships; both
+ * carry the evidence level and the real evidence record ids that support them.
+ *
+ * The node FTS index makes entity search possible across graphs without loading every row.
+ */
+const KNOWLEDGE_GRAPH_SCHEMA = `CREATE TABLE IF NOT EXISTS knowledge_graphs (
+  id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  source_task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  authorization_id TEXT NOT NULL REFERENCES authorization_scopes(id) ON DELETE CASCADE,
+  artifact_name TEXT NOT NULL, program_ir_sha256 TEXT NOT NULL, graph_sha256 TEXT NOT NULL,
+  node_count INTEGER NOT NULL, edge_count INTEGER NOT NULL, revision INTEGER NOT NULL,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, expires_at TEXT, revoked_at TEXT, deleted_at TEXT);
+CREATE INDEX IF NOT EXISTS idx_knowledge_graphs_project ON knowledge_graphs(project_id,updated_at);
+CREATE INDEX IF NOT EXISTS idx_knowledge_graphs_task ON knowledge_graphs(source_task_id);
+CREATE TABLE IF NOT EXISTS knowledge_graph_nodes (
+  id TEXT PRIMARY KEY, graph_id TEXT NOT NULL REFERENCES knowledge_graphs(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL, kind TEXT NOT NULL, ir_id TEXT NOT NULL, name TEXT NOT NULL,
+  evidence_kind TEXT NOT NULL, evidence_ids_json TEXT NOT NULL, attributes_json TEXT NOT NULL,
+  created_at TEXT NOT NULL, UNIQUE(graph_id,ir_id));
+CREATE INDEX IF NOT EXISTS idx_knowledge_graph_nodes_graph ON knowledge_graph_nodes(graph_id,kind);
+CREATE INDEX IF NOT EXISTS idx_knowledge_graph_nodes_ir ON knowledge_graph_nodes(project_id,ir_id);
+CREATE TABLE IF NOT EXISTS knowledge_graph_edges (
+  id TEXT PRIMARY KEY, graph_id TEXT NOT NULL REFERENCES knowledge_graphs(id) ON DELETE CASCADE,
+  project_id TEXT NOT NULL, kind TEXT NOT NULL, from_node_id TEXT NOT NULL REFERENCES knowledge_graph_nodes(id) ON DELETE CASCADE,
+  to_node_id TEXT NOT NULL REFERENCES knowledge_graph_nodes(id) ON DELETE CASCADE,
+  evidence_kind TEXT NOT NULL, evidence_ids_json TEXT NOT NULL, attributes_json TEXT NOT NULL,
+  created_at TEXT NOT NULL, UNIQUE(graph_id,kind,from_node_id,to_node_id));
+CREATE INDEX IF NOT EXISTS idx_knowledge_graph_edges_from ON knowledge_graph_edges(graph_id,from_node_id,kind);
+CREATE INDEX IF NOT EXISTS idx_knowledge_graph_edges_to ON knowledge_graph_edges(graph_id,to_node_id,kind);
+CREATE VIRTUAL TABLE IF NOT EXISTS knowledge_graph_nodes_fts USING fts5(name,attributes_json,content='knowledge_graph_nodes',content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS knowledge_graph_nodes_fts_insert AFTER INSERT ON knowledge_graph_nodes BEGIN
+  INSERT INTO knowledge_graph_nodes_fts(rowid,name,attributes_json) VALUES (new.rowid,new.name,new.attributes_json);
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_graph_nodes_fts_delete AFTER DELETE ON knowledge_graph_nodes BEGIN
+  INSERT INTO knowledge_graph_nodes_fts(knowledge_graph_nodes_fts,rowid,name,attributes_json) VALUES ('delete',old.rowid,old.name,old.attributes_json);
+END;
+CREATE TRIGGER IF NOT EXISTS knowledge_graph_nodes_fts_update AFTER UPDATE OF name,attributes_json ON knowledge_graph_nodes BEGIN
+  INSERT INTO knowledge_graph_nodes_fts(knowledge_graph_nodes_fts,rowid,name,attributes_json) VALUES ('delete',old.rowid,old.name,old.attributes_json);
+  INSERT INTO knowledge_graph_nodes_fts(rowid,name,attributes_json) VALUES (new.rowid,new.name,new.attributes_json);
+END;`;
+
 const AGENTS_SCHEMA = `CREATE TABLE IF NOT EXISTS agent_sessions (
   id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   autopilot_task_id TEXT REFERENCES autopilot_tasks(id) ON DELETE SET NULL,
@@ -297,6 +343,57 @@ export function assertKnowledgeSchema(raw: DatabaseSync, deep = false): void {
     const knowledgeCount = Number((raw.prepare('SELECT COUNT(*) n FROM knowledge').get() as {n:number}).n);
     const ftsCount = Number((raw.prepare('SELECT COUNT(*) n FROM knowledge_fts').get() as {n:number}).n);
     if (knowledgeCount !== ftsCount) throw new Error(`Database schema 8 integrity check failed: knowledge/FTS row count mismatch (${knowledgeCount}/${ftsCount})`);
+  }
+}
+
+function ensureKnowledgeGraphSchema(raw: DatabaseSync): void {
+  const hadFts = raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='knowledge_graph_nodes_fts'").get();
+  const hadTriggers = ['knowledge_graph_nodes_fts_insert','knowledge_graph_nodes_fts_delete','knowledge_graph_nodes_fts_update']
+    .every(name => raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name=?").get(name));
+  raw.exec(KNOWLEDGE_GRAPH_SCHEMA);
+  if (!hadFts || !hadTriggers) raw.exec("INSERT INTO knowledge_graph_nodes_fts(knowledge_graph_nodes_fts) VALUES('rebuild')");
+}
+
+export function assertKnowledgeGraphSchema(raw: DatabaseSync, deep = false): void {
+  const required: Record<string, string[]> = {
+    knowledge_graphs: ['id','project_id','source_task_id','authorization_id','artifact_name','program_ir_sha256','graph_sha256','node_count','edge_count','revision','created_at','updated_at','expires_at','revoked_at','deleted_at'],
+    knowledge_graph_nodes: ['id','graph_id','project_id','kind','ir_id','name','evidence_kind','evidence_ids_json','attributes_json','created_at'],
+    knowledge_graph_edges: ['id','graph_id','project_id','kind','from_node_id','to_node_id','evidence_kind','evidence_ids_json','attributes_json','created_at'],
+    knowledge_graph_nodes_fts: ['name','attributes_json'],
+  };
+  for (const [table, columns] of Object.entries(required)) {
+    const present = raw.prepare("SELECT type FROM sqlite_master WHERE name=?").get(table) as {type:string}|undefined;
+    if (!present || present.type !== 'table') throw new Error(`Database schema 10 integrity check failed: missing table ${table}`);
+    const actual = new Set((raw.prepare(`PRAGMA table_info("${table}")`).all() as {name:string}[]).map(column => column.name));
+    const missing = columns.filter(column => !actual.has(column));
+    if (missing.length) throw new Error(`Database schema 10 integrity check failed: missing column(s) ${table}.${missing.join(',')}`);
+  }
+  for (const index of ['idx_knowledge_graphs_project','idx_knowledge_graphs_task','idx_knowledge_graph_nodes_graph','idx_knowledge_graph_nodes_ir','idx_knowledge_graph_edges_from','idx_knowledge_graph_edges_to']) {
+    if (!raw.prepare("SELECT name FROM sqlite_master WHERE type='index' AND name=?").get(index)) throw new Error(`Database schema 10 integrity check failed: missing index ${index}`);
+  }
+  for (const trigger of ['knowledge_graph_nodes_fts_insert','knowledge_graph_nodes_fts_delete','knowledge_graph_nodes_fts_update']) {
+    if (!raw.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name=?").get(trigger)) throw new Error(`Database schema 10 integrity check failed: missing trigger ${trigger}`);
+  }
+  if (deep) {
+    // Every edge must reference nodes that exist in the same graph. A dangling edge would make a
+    // traversal return a relationship whose endpoints cannot be resolved.
+    const dangling = Number((raw.prepare(`SELECT COUNT(*) n FROM knowledge_graph_edges e
+      LEFT JOIN knowledge_graph_nodes f ON f.id=e.from_node_id
+      LEFT JOIN knowledge_graph_nodes t ON t.id=e.to_node_id
+      WHERE f.id IS NULL OR t.id IS NULL OR f.graph_id<>e.graph_id OR t.graph_id<>e.graph_id`).get() as {n:number}).n);
+    if (dangling > 0) throw new Error(`Database schema 10 integrity check failed: ${dangling} edge(s) reference missing or cross-graph nodes`);
+    const counts = raw.prepare(`SELECT g.id, g.node_count, g.edge_count,
+      (SELECT COUNT(*) FROM knowledge_graph_nodes n WHERE n.graph_id=g.id) actual_nodes,
+      (SELECT COUNT(*) FROM knowledge_graph_edges e WHERE e.graph_id=g.id) actual_edges
+      FROM knowledge_graphs g`).all() as {id:string;node_count:number;edge_count:number;actual_nodes:number;actual_edges:number}[];
+    for (const row of counts) {
+      if (row.node_count !== row.actual_nodes || row.edge_count !== row.actual_edges) {
+        throw new Error(`Database schema 10 integrity check failed: graph ${row.id} declares ${row.node_count}/${row.edge_count} but holds ${row.actual_nodes}/${row.actual_edges}`);
+      }
+    }
+    const nodeCount = Number((raw.prepare('SELECT COUNT(*) n FROM knowledge_graph_nodes').get() as {n:number}).n);
+    const ftsCount = Number((raw.prepare('SELECT COUNT(*) n FROM knowledge_graph_nodes_fts').get() as {n:number}).n);
+    if (nodeCount !== ftsCount) throw new Error(`Database schema 10 integrity check failed: node/FTS row count mismatch (${nodeCount}/${ftsCount})`);
   }
 }
 
@@ -396,9 +493,11 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
     addColumnIfMissing(raw, 'game_files', 'ino', 'TEXT');
     addColumnIfMissing(raw, 'game_profiles', 'behavior_json', 'TEXT');
     ensureKnowledgeSchema(raw);
+    ensureKnowledgeGraphSchema(raw);
     ensureAgentsSchema(raw);
     assertSchema6(raw);
     assertKnowledgeSchema(raw);
+    assertKnowledgeGraphSchema(raw);
     assertAgentsSchema(raw);
     return {previousVersion,version:SCHEMA_VERSION,applied:[]};
   }
@@ -415,9 +514,11 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
     const actualVersion=Number((raw.prepare('PRAGMA user_version').get() as {user_version:number}).user_version);
     if (actualVersion >= SCHEMA_VERSION) {
       ensureKnowledgeSchema(raw);
+      ensureKnowledgeGraphSchema(raw);
       ensureAgentsSchema(raw);
       assertSchema6(raw);
       assertKnowledgeSchema(raw);
+      assertKnowledgeGraphSchema(raw);
       assertAgentsSchema(raw);
       raw.exec('COMMIT');return {previousVersion,version:SCHEMA_VERSION,...(backupPath?{backupPath}:{}),applied:[]};
     }
@@ -511,8 +612,14 @@ export function migrateDatabase(raw: DatabaseSync, file: string): MigrationResul
       raw.prepare('INSERT OR REPLACE INTO schema_migrations (version,applied_at,backup_path) VALUES (?,?,?)').run(9,new Date().toISOString(),backupPath??null);
       applied.push(9);
     }
+    if (actualVersion < 10) {
+      ensureKnowledgeGraphSchema(raw);
+      raw.prepare('INSERT OR REPLACE INTO schema_migrations (version,applied_at,backup_path) VALUES (?,?,?)').run(10,new Date().toISOString(),backupPath??null);
+      applied.push(10);
+    }
     assertSchema6(raw);
     assertKnowledgeSchema(raw);
+    assertKnowledgeGraphSchema(raw);
     assertAgentsSchema(raw);
     raw.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
     raw.exec('COMMIT');
