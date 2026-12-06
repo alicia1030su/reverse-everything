@@ -1,6 +1,6 @@
 {
   "name": "@reverse/experiments",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,11 +13,11 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@reverse/binary-diff": "0.0.9",
-    "@reverse/contracts": "0.0.9",
-    "@reverse/dynamic-analysis": "0.0.9",
-    "@reverse/program-ir": "0.0.9",
-    "@reverse/symbolic-execution": "0.0.9"
+    "@reverse/binary-diff": "0.0.10",
+    "@reverse/contracts": "0.0.10",
+    "@reverse/dynamic-analysis": "0.0.10",
+    "@reverse/program-ir": "0.0.10",
+    "@reverse/symbolic-execution": "0.0.10"
   },
   "devDependencies": {
     "typescript": "5.9.3",
