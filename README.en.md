@@ -1,21 +1,31 @@
 # Reverse Everything
 
-**Autopilot: natural-language local reverse engineering and compatibility reconstruction · v0.0.9**
+**Autopilot: natural-language local reverse engineering and compatibility reconstruction · v0.0.10**
 
 Current stable release: **v0.0.8**, officially released on 2026-11-27.
 
 [![CI](https://github.com/alicia1030su/reverse-everything/actions/workflows/ci.yml/badge.svg)](https://github.com/alicia1030su/reverse-everything/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.0.9-blue.svg)](https://github.com/alicia1030su/reverse-everything/actions/workflows/release-v009.yml)
+[![Release](https://img.shields.io/badge/release-v0.0.10-blue.svg)](https://github.com/alicia1030su/reverse-everything/actions/workflows/release-v010.yml)
 [简体中文](README.md)
 
 ![Reverse Everything banner](docs/assets/banner.svg)
+
+## What is new in v0.0.10
+
+v0.0.10 adds three capabilities on top of the v0.0.9 Program IR:
+
+- **Language-specific analyzer matrix** (`@reverse/language-matrix`): identifies the language and container of .NET / JVM class / Dalvik DEX / WebAssembly / CPython bytecode / native images, reporting only facts readable from the bytes. A language is reported `decompilable` only when every analyzer it needs was probed AVAILABLE; a stripped native image stays `UNKNOWN` rather than being inferred as C. Nothing is disassembled or decompiled.
+- **Program knowledge graph** (Schema 10): turns a validated Program IR into queryable entities and relationships (program / module / function / type / signature / variable / data / evidence / artifact, with 12 edge kinds). A graph is derived only from a verified artifact and can never be submitted by a client; a call edge requires a recorded call site; a node without evidence may not claim `EVIDENCE` or `VERIFIED`.
+- **Algorithm and format recovery** (`@reverse/algorithm-recovery`): recognises cryptographic primitives from published constant tables (signatures are at least 8 bytes; weak constants such as the RSA exponent and the TEA delta are deliberately excluded), recomputes checksums and reports `VERIFIED` only on a match, and parses PNG/GIF/BMP/ZIP/ELF/PE/Mach-O/SQLite structures whose candidates must pass internal field self-consistency. Nothing is executed, decompressed or decrypted.
+
+v0.0.9 is the current stable release; v0.0.10 is published only after every hard gate passes.
 
 ## What is new in v0.0.9
 
 v0.0.9 deepens program understanding for authorized binaries: structured Ghidra Program IR, GDB/MI dynamic timelines, angr/Z3 symbolic execution, Autopilot function-level evidence queries, and cross-version function matching with additions, removals, CFG and call-graph changes. Binary Diff is available through Web, REST, CLI, MCP, and Skill.
 
-Eight-stage real-model acceptance and three source-isolated blind cases are enforced. Without a real provider the result remains `BLOCKED / MISSING_API_KEY`; mocks or rule-based output are never presented as real-model capability. v0.0.8 remains the current stable release until every v0.0.9 hard gate passes.
+Eight-stage real-model acceptance and three source-isolated blind cases are enforced. Without a real provider the result remains `BLOCKED / MISSING_API_KEY`; mocks or rule-based output are never presented as real-model capability. v0.0.9 has been released.
 
 ## What is new in v0.0.8
 
