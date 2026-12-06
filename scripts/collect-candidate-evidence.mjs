@@ -9,18 +9,33 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 /**
- * Resolve the npm executable for this platform.
+ * Resolve how to invoke npm.
  *
- * On Windows `npm` is a `.cmd` shim that `spawn` cannot execute without a shell. Naming the
- * shim explicitly keeps `shell: false`, so arguments are never re-parsed by a command processor.
+ * On Windows `npm` is a `.cmd` shim, and Node refuses to spawn a batch file without a shell
+ * (`EINVAL`); enabling a shell would let arguments be re-parsed by the command processor. So npm
+ * is invoked through its JavaScript entry point with the current Node binary, which needs no
+ * shim and no shell on any platform.
  */
-const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
+function resolveNpm() {
+  const dir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+    path.join(dir, '..', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
+  ];
+  for (const candidate of candidates) if (existsSync(candidate)) return { command: process.execPath, prefix: [candidate] };
+  // Fall back to PATH resolution; this works on POSIX runners.
+  return { command: 'npm', prefix: [] };
+}
+
+const NPM = resolveNpm();
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -63,7 +78,7 @@ async function main() {
   const results = [];
   for (const step of STEPS) {
     const began = Date.now();
-    const { code, output } = await run(NPM, step.args, { timeoutMs: 1_800_000 });
+    const { code, output } = await run(NPM.command, [...NPM.prefix, ...step.args], { timeoutMs: 1_800_000 });
     const passed = code === 0;
     const file = `${step.id}.log`;
     const body = `# ${step.id}\n# command: npm ${step.args.join(' ')}\n# commit: ${commit}\n# exit: ${code}\n# durationMs: ${Date.now() - began}\n\n${output}\n`;
