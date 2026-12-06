@@ -1,6 +1,6 @@
 {
   "name": "@reverse/autopilot",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,15 +13,15 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@reverse/contracts": "0.0.9",
-    "@reverse/evidence": "0.0.9",
-    "@reverse/experiments": "0.0.9",
-    "@reverse/knowledge": "0.0.9",
-    "@reverse/program-ir": "0.0.9",
-    "@reverse/program-semantics": "0.0.9",
-    "@reverse/refinement": "0.0.9",
-    "@reverse/type-recovery": "0.0.9",
-    "@reverse/workflow": "0.0.9"
+    "@reverse/contracts": "0.0.10",
+    "@reverse/evidence": "0.0.10",
+    "@reverse/experiments": "0.0.10",
+    "@reverse/knowledge": "0.0.10",
+    "@reverse/program-ir": "0.0.10",
+    "@reverse/program-semantics": "0.0.10",
+    "@reverse/refinement": "0.0.10",
+    "@reverse/type-recovery": "0.0.10",
+    "@reverse/workflow": "0.0.10"
   },
   "devDependencies": {
     "typescript": "5.9.3",

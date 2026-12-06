@@ -1,6 +1,6 @@
 {
   "name": "@reverse/knowledge",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "private": true,
   "type": "module",
   "exports": {
@@ -13,9 +13,9 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@reverse/contracts": "0.0.9",
-    "@reverse/evidence": "0.0.9",
-    "@reverse/program-ir": "0.0.9"
+    "@reverse/contracts": "0.0.10",
+    "@reverse/evidence": "0.0.10",
+    "@reverse/program-ir": "0.0.10"
   },
   "devDependencies": {
     "typescript": "5.9.3",

@@ -1,6 +1,6 @@
 {
   "name": "reverse-everything",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "private": true,
   "description": "Evidence-first local reverse engineering and compatibility reconstruction workbench",
   "license": "Apache-2.0",

@@ -1,21 +1,31 @@
 # 逆向万物 · Reverse Everything
 
-**Autopilot 自然语言驱动的本地逆向与兼容重建工作台 · v0.0.9**
+**Autopilot 自然语言驱动的本地逆向与兼容重建工作台 · v0.0.10**
 
 当前稳定版：**v0.0.8**，已于 2026-11-27 正式发布。
 
 [![CI](https://github.com/alicia1030su/reverse-everything/actions/workflows/ci.yml/badge.svg)](https://github.com/alicia1030su/reverse-everything/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Release](https://img.shields.io/badge/release-v0.0.9-blue.svg)](https://github.com/alicia1030su/reverse-everything/actions/workflows/release-v009.yml)
+[![Release](https://img.shields.io/badge/release-v0.0.10-blue.svg)](https://github.com/alicia1030su/reverse-everything/actions/workflows/release-v010.yml)
 [English](README.en.md)
 
 ![逆向万物横幅](docs/assets/banner.svg)
+
+## v0.0.10：多语言分析矩阵、知识图谱与算法/格式恢复
+
+v0.0.10 在 v0.0.9 的 Program IR 基础上补齐三块能力：
+
+- **多语言专项分析矩阵**（`@reverse/language-matrix`）：识别 .NET / JVM class / Dalvik DEX / WebAssembly / CPython 字节码 / 原生镜像的语言与容器，只报告可从字节读出的事实。只有所需分析器全部探测为 AVAILABLE 才报告 `decompilable`；剥离过的原生镜像保持 `UNKNOWN`，不会推断为 C。不反汇编、不反编译。
+- **程序语义知识图谱**（Schema 10）：把已校验的 Program IR 转成可查询的实体与关系（程序/模块/函数/类型/签名/变量/数据/证据/工件，12 种边关系）。图只能由已校验工件派生，客户端无法提交节点或边；调用边必须有 call site 记录；无证据引用的节点不得声明 `EVIDENCE` 或 `VERIFIED`。
+- **算法与格式恢复**（`@reverse/algorithm-recovery`）：从公开规范的常量表识别密码学原语（签名至少 8 字节，RSA 指数与 TEA delta 等弱常量刻意排除），重算校验和并仅在匹配时报 `VERIFIED`，解析 PNG/GIF/BMP/ZIP/ELF/PE/Mach-O/SQLite 结构（候选须通过内部字段自洽校验）。不执行、不解压、不解密。
+
+当前稳定版为 v0.0.9；v0.0.10 仅在全部硬门禁通过后发布。
 
 ## v0.0.9：Program IR、动态/符号执行与 Binary Diff
 
 v0.0.9 深化授权二进制的程序理解：Ghidra 结构化 Program IR、GDB/MI 动态时间线、angr/Z3 符号执行、Autopilot 函数级证据查询，以及跨版本函数匹配/增删改/CFG/调用关系分析。Web、REST、CLI、MCP 与 Skill 均可使用 Binary Diff。
 
-真实模型八阶段与三例源码隔离盲测已建立强制验收链；未配置真实提供方时保持 `BLOCKED / MISSING_API_KEY`，不会用 Mock 或规则结果冒充。当前稳定版仍为 v0.0.8，v0.0.9 仅在全部硬门禁通过后发布。
+真实模型八阶段与三例源码隔离盲测已建立强制验收链；未配置真实提供方时保持 `BLOCKED / MISSING_API_KEY`，不会用 Mock 或规则结果冒充。v0.0.9 已正式发布。
 
 ## v0.0.8：把目标交给 Autopilot
 
