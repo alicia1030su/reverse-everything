@@ -9,10 +9,18 @@
  */
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+/**
+ * Resolve the npm executable for this platform.
+ *
+ * On Windows `npm` is a `.cmd` shim that `spawn` cannot execute without a shell. Naming the
+ * shim explicitly keeps `shell: false`, so arguments are never re-parsed by a command processor.
+ */
+const NPM = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -55,7 +63,7 @@ async function main() {
   const results = [];
   for (const step of STEPS) {
     const began = Date.now();
-    const { code, output } = await run('npm', step.args, { timeoutMs: 1_800_000 });
+    const { code, output } = await run(NPM, step.args, { timeoutMs: 1_800_000 });
     const passed = code === 0;
     const file = `${step.id}.log`;
     const body = `# ${step.id}\n# command: npm ${step.args.join(' ')}\n# commit: ${commit}\n# exit: ${code}\n# durationMs: ${Date.now() - began}\n\n${output}\n`;
