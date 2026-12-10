@@ -11,11 +11,16 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/re-v010-macos-XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 unzip -t "$archive" >"$work/unzip.log"
 ditto -x -k "$archive" "$work/extracted"
-app="$(find "$work/extracted" -maxdepth 1 -type d -name '*.app' -print -quit)"
+app=''
+for candidate in "$work/extracted"/*.app; do
+  if [ -d "$candidate" ]; then app="$candidate"; break; fi
+done
 if [ -z "$app" ]; then echo 'No .app bundle found in the candidate archive' >&2; exit 1; fi
 executable="$app/Contents/MacOS/Reverse Everything"
 if [ ! -x "$executable" ]; then
-  executable="$(find "$app/Contents/MacOS" -maxdepth 1 -type f -perm +111 -print -quit)"
+  for candidate in "$app/Contents/MacOS"/*; do
+    if [ -x "$candidate" ]; then executable="$candidate"; break; fi
+  done
 fi
 if [ -z "$executable" ] || [ ! -x "$executable" ]; then echo 'macOS app executable not found' >&2; exit 1; fi
 lipo -info "$executable" >"$work/lipo.log"
