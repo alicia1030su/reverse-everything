@@ -6,6 +6,7 @@ import {
   CASE_PLATFORM, PLATFORM_CASE, REQUIRED_CASES, bundleDirectory, bundleRelativePath,
   buildManifest, isSafeRelative, sha256, validateAuthorization, validateReport, verifyBundle,
 } from '../../scripts/lib/candidate-evidence.mjs';
+import { assertCaseForPlatform } from '../../scripts/collect-candidate-evidence.mjs';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup(); });
@@ -86,6 +87,12 @@ describe('candidate evidence layout', () => {
     expect(Object.keys(PLATFORM_CASE).sort()).toEqual(['darwin', 'linux', 'win32']);
     expect([...REQUIRED_CASES].sort()).toEqual([UBU, WIN, 'platform-macos-arm64'].sort());
     for (const [platform, caseId] of Object.entries(PLATFORM_CASE)) expect(CASE_PLATFORM[caseId]).toBe(platform);
+  });
+
+  it('accepts the case produced by each runner platform and rejects a mismatched case', () => {
+    for (const [platform, caseId] of Object.entries(PLATFORM_CASE)) expect(() => assertCaseForPlatform(platform, caseId)).not.toThrow();
+    expect(() => assertCaseForPlatform('linux', WIN)).toThrow(/cannot collect evidence/i);
+    expect(() => assertCaseForPlatform('win32', UBU)).toThrow(/cannot collect evidence/i);
   });
 
   it('rejects unsafe relative evidence paths', () => {

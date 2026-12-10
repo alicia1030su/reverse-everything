@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { validateCompatibilityMatrix } from '../packages/contracts/dist/index.js';
 import {
-  CASE_PLATFORM, PLATFORM_CASE, REQUIRED_CASES, bundleDirectory, bundleRelativePath, isCommit, validateAuthorization, verifyBundle,
+  PLATFORM_CASE, REQUIRED_CASES, bundleDirectory, bundleRelativePath, isCommit, validateAuthorization, verifyBundle,
 } from './lib/candidate-evidence.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -88,7 +88,9 @@ export async function assembleMatrix(input) {
       authorization: { id: authorization.id, scope: 'owned-build-artifact', expiresAt: authorization.expiresAt },
       status,
       ...(status === 'BLOCKED' ? { reasonCode: 'PLATFORM_CHECK_BLOCKED' } : {}),
-      limitations: status === 'VERIFIED' ? [] : limitations,
+      // Limitations are retained even for VERIFIED cases: an unsigned or cross-built artifact
+      // can be verified as "this is what the bytes are" without claiming it is signed or native.
+      limitations,
       checks,
       ...(report.signature ? { signature: { ...report.signature, evidence: prefixEvidence(report.signature.evidence, commit, runId, caseId) } } : {}),
       provenance: {
