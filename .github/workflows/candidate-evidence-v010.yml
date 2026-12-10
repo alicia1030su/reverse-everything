@@ -1,8 +1,19 @@
 name: Candidate Evidence V010
 
-# Collects candidate-bound compatibility evidence on each required platform and uploads it.
-# The matrix is NOT rewritten by this workflow: the evidence is attached to the candidate commit
-# and applied by a reviewed change, so a green run cannot silently promote a case to VERIFIED.
+# Collects candidate-bound compatibility evidence on each required platform and uploads one
+# self-contained, hash-verified bundle per platform. The bundle layout is:
+#
+#   candidate-<commit>/run-<run-id>/<case-id>/
+#     candidate-report.json
+#     build.log / typecheck.log / lint.log / docs.log / test.log / package.log
+#     signature-output.txt            (Windows/macOS only)
+#     subject/<artifact>              (the exact bytes the case verified)
+#     evidence-manifest.json
+#     SHA256SUMS.txt
+#
+# The workflow never rewrites the compatibility matrix. The release workflow downloads these exact
+# bundles and assembles the final matrix as a release artifact, so evidence never changes main and
+# invalidates the candidate it describes.
 
 on:
   workflow_dispatch:
@@ -29,7 +40,7 @@ jobs:
           - runner: macos-latest
             case: platform-macos-arm64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
         with:
@@ -40,33 +51,17 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Build the candidate
-        run: npm run build
-      - name: Collect evidence for this platform
+      - name: Collect evidence and build the platform subject artifact
         id: collect
         continue-on-error: true
-        run: node scripts/collect-candidate-evidence.mjs "${{ inputs.commit }}"
-      - name: Record the runner identity in the report
-        if: always()
-        shell: bash
-        run: |
-          node --input-type=module -e "
-          import { readFile, writeFile } from 'node:fs/promises';
-          const file = 'artifacts/compatibility/candidate-report.json';
-          try {
-            const report = JSON.parse(await readFile(file, 'utf8'));
-            report.runId = '${{ github.run_id }}';
-            report.caseId = '${{ matrix.case }}';
-            report.runner = '${{ matrix.runner }}';
-            await writeFile(file, JSON.stringify(report, null, 2) + '\n');
-          } catch (error) {
-            console.error('No candidate report was produced: ' + error.message);
-            process.exitCode = 1;
-          }
-          "
+        env:
+          RE_RUNNER: ${{ matrix.runner }}
+          RE_EVIDENCE_RUN_ID: ${{ github.run_id }}
+        run: node scripts/collect-candidate-evidence.mjs "${{ inputs.commit }}" "$RE_EVIDENCE_RUN_ID" "${{ matrix.case }}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: candidate-evidence-${{ matrix.case }}
-          if-no-files-found: warn
-          path: artifacts/compatibility/
+          if-no-files-found: error
+          path: artifacts/compatibility/candidate-${{ inputs.commit }}/run-${{ github.run_id }}/${{ matrix.case }}
+          retention-days: 30

@@ -317,7 +317,7 @@ describe('release workflow identity gate', () => {
 
   it('keeps every workflow parseable and free of flow mappings that break expressions', async () => {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-    const files = ['release-v010.yml', 'compatibility-v010.yml', 'ci.yml', 'ghidra-v004.yml', 'symbolic-v009.yml', 'release-v009.yml', 'dynamic-v009.yml', 'binary-diff-v009.yml'];
+    const files = ['release-v010.yml', 'compatibility-v010.yml', 'candidate-evidence-v010.yml', 'ci.yml', 'ghidra-v004.yml', 'symbolic-v009.yml', 'release-v009.yml', 'dynamic-v009.yml', 'binary-diff-v009.yml'];
     for (const file of files) {
       const text = await readFile(path.join(root, '.github/workflows', file), 'utf8');
       const parsed = parseYaml(text) as { jobs?: Record<string, unknown> } | null;
@@ -335,12 +335,19 @@ describe('release workflow identity gate', () => {
     expect(workflow).toContain('group: release-v010-${{ github.repository }}');
     expect(workflow).toContain('test "$version" = "0.0.10"');
     expect(workflow).toContain('test "$commit" = "$(git rev-parse origin/main)"');
-    expect(workflow).toContain('node scripts/compatibility-matrix.mjs check-release docs/api/compatibility-v0.0.10.json');
-    expect(workflow).toContain('--evidence-root artifacts/compatibility');
-    expect(workflow).toContain('tar -czf dist/release/compatibility-evidence.tar.gz artifacts/compatibility');
+    expect(workflow).toContain('evidence-run-id');
+    expect(workflow).toContain('node scripts/apply-candidate-evidence.mjs');
+    expect(workflow).toContain('--evidence-root dist/evidence');
+    expect(workflow).toContain('node scripts/compatibility-matrix.mjs check-release dist/release/compatibility-v0.0.10.json');
+    expect(workflow).toContain('tar -czf dist/release/compatibility-evidence.tar.gz -C dist/compat .');
     expect(workflow).toContain('needs: [freeze, compatibility, candidate]');
-    expect(workflow).toContain('test "$CONFIRMATION" = "PUBLISH $EXPECTED_TAG"');
-    expect(workflow).toContain('git tag -a "$EXPECTED_TAG" "$EXPECTED_COMMIT"');
+    expect(workflow).toContain('test "$CONFIRMATION" = "PUBLISH $TAG"');
+    expect(workflow).toContain('git tag -a "$TAG" "$COMMIT"');
+    expect(workflow).toContain('test "$(git rev-parse "$TAG^{commit}")" = "$COMMIT"');
+    expect(workflow).toContain('node scripts/release-atomic.mjs publish');
+    expect(workflow).toContain('node scripts/release-atomic.mjs verify-public');
+    expect(workflow).toContain('desktop-windows-x64/additional-artifacts/*.zip');
+    expect(workflow).toContain('docker run -d --name re-v010-health');
   });
 
   it('drives v0.0.5 upload publish and public verification by Release ID', async () => {

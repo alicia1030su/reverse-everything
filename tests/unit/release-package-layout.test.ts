@@ -23,6 +23,8 @@ describe('Ghidra release package layout', () => {
     expect(source).toContain("'packages/planner'");
     expect(source).toContain("'packages/program-ir'");
     expect(source).toContain("'packages/game-revival'");
+    expect(source).toContain("'packages/language-matrix'");
+    expect(source).toContain("'packages/algorithm-recovery'");
   });
 
   it('copies Autopilot into the standalone server and declares every direct workspace import', async () => {

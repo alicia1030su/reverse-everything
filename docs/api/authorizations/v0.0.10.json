@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 1,
+  "id": "710e42f1-2d45-4ccf-914f-e758405bdd08",
+  "projectId": "a0fb8712-9c27-4d45-bcb1-d0d2fb6e1df4",
+  "project": {
+    "id": "a0fb8712-9c27-4d45-bcb1-d0d2fb6e1df4",
+    "name": "Reverse Everything v0.0.10 release",
+    "kind": "software",
+    "target": "owned-build-artifact:reverse-everything/v0.0.10",
+    "authorizationConfirmed": true
+  },
+  "target": "owned-build-artifact:reverse-everything/v0.0.10",
+  "scope": [
+    "owned-build-artifact"
+  ],
+  "allowedInterfaces": [
+    "file"
+  ],
+  "allowedOperations": [
+    "read-target",
+    "execute-analyzer",
+    "extract-archive"
+  ],
+  "dataAccess": [
+    "OWNED_BUILD_ARTIFACT"
+  ],
+  "remoteAiAllowed": false,
+  "expiresAt": "2027-12-06T00:00:00.000Z",
+  "createdAt": "2026-12-10T16:32:49.000Z",
+  "revokedAt": null,
+  "provenance": {
+    "source": "user-message",
+    "recordedAt": "2026-12-10T16:32:49.000Z",
+    "grantor": "repository owner and maintainer",
+    "statement": "The repository owner and maintainer explicitly authorized analysis, testing, evidence collection, hashing, compatibility verification, PRs, merges and formal release of Reverse Everything v0.0.10 for the project's own source, tests, build artifacts, candidate release assets, compatibility tests, decompilation/reconstruction samples, and GitHub CI/Release workflows.",
+    "identityVerification": "not-performed",
+    "signature": null,
+    "note": "This record reflects the explicit user message only. It does not claim a cryptographic signature, an identity-provider assertion, or any historical authorization time."
+  }
+}
