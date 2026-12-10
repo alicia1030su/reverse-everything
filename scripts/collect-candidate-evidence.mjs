@@ -153,11 +153,34 @@ async function signatureProbe(platform, subject, bundle) {
     await writeFile(path.join(bundle, file), body);
     const lower = result.output.toLowerCase();
     const unsigned = lower.includes('not signed') || lower.includes('adhoc') || lower.includes('ad-hoc');
+    if (result.code !== 0) {
+      return {
+        status: 'INVALID', verificationStatus: 'BLOCKED',
+        evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
+        limitations: ['codesign could not read a valid signature status'],
+      };
+    }
+    if (unsigned) {
+      return {
+        status: 'UNSIGNED', verificationStatus: 'VERIFIED',
+        evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
+        limitations: ['codesign reports the app as unsigned; it is not notarized and Gatekeeper may block it'],
+      };
+    }
+    const verify = await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], { timeoutMs: 120_000 });
+    const verifyBody = `# codesign --verify\n# exit: ${verify.code}\n\n${verify.output}\n`;
+    await writeFile(path.join(bundle, 'signature-verify.log'), verifyBody);
+    const verified = verify.code === 0;
+    const authority = result.output.split(/\r?\n/).find(line => /^Authority=/i.test(line))?.slice('Authority='.length);
     return {
-      status: result.code === 0 && unsigned ? 'UNSIGNED' : 'INVALID',
-      verificationStatus: result.code === 0 ? 'VERIFIED' : 'BLOCKED',
-      evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
-      limitations: unsigned ? ['codesign reports the app as unsigned; it is not notarized and Gatekeeper may block it'] : [],
+      status: verified ? 'SIGNED_AND_VALID' : 'INVALID',
+      verificationStatus: verified ? 'VERIFIED' : 'BLOCKED',
+      ...(verified ? { signer: authority || 'not-captured (codesign verified)' } : {}),
+      evidence: [
+        { path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' },
+        { path: 'signature-verify.log', sha256: sha256(Buffer.from(verifyBody)), kind: 'signature-output' },
+      ],
+      limitations: verified ? ['codesign verified the signature; notarization was not verified'] : ['codesign signature verification failed'],
     };
   }
   return undefined;
