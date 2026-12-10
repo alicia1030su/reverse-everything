@@ -160,8 +160,9 @@ async function signatureProbe(platform, subject, bundle) {
     try {
       const extracted = await run('/usr/bin/ditto', ['-x', '-k', subject, temporary], { timeoutMs: 120_000 });
       if (extracted.code !== 0) throw new Error(`Could not extract the macOS subject archive: ${extracted.output.slice(-500)}`);
-      const apps = await findFiles(temporary, file => file.endsWith('.app') && /reverse/i.test(path.basename(file)), 10);
-      const app = apps[0];
+      const entries = await readdir(temporary, { withFileTypes: true });
+      const appEntry = entries.find(entry => entry.isDirectory() && entry.name.endsWith('.app') && /reverse/i.test(entry.name));
+      const app = appEntry ? path.join(temporary, appEntry.name) : undefined;
       if (!app) throw new Error('macOS .app bundle was not found in the subject archive');
       const result = await run('/usr/bin/codesign', ['-dv', '--verbose=4', app], { timeoutMs: 120_000 });
       const file = 'signature-output.txt';
