@@ -39,6 +39,7 @@ win:
       arch: [x64]
     - target: zip
       arch: [x64]
+      artifactName: Reverse-Everything-Portable-${version}-win-${arch}.${ext}
 nsis:
   oneClick: false
   perMachine: false
