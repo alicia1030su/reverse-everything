@@ -343,6 +343,7 @@ describe('release workflow identity gate', () => {
     expect(workflow).toContain('needs: [freeze, compatibility, candidate]');
     expect(workflow).toContain('test "$CONFIRMATION" = "PUBLISH $TAG"');
     expect(workflow).toContain('git tag -a "$TAG" "$COMMIT"');
+    expect(workflow).toContain('test "$(git rev-parse "$TAG^{commit}")" = "$COMMIT"');
     expect(workflow).toContain('node scripts/release-atomic.mjs publish');
     expect(workflow).toContain('node scripts/release-atomic.mjs verify-public');
     expect(workflow).toContain('desktop-windows-x64/additional-artifacts/*.zip');

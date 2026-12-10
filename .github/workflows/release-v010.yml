@@ -300,6 +300,9 @@ jobs:
             git tag -a "$TAG" "$COMMIT" -m "Reverse Everything $TAG"
             git push origin "$TAG"
           fi
+          # The tag must dereference to the exact frozen build/acceptance commit, even when a
+          # previous failed release attempt already created it.
+          test "$(git rev-parse "$TAG^{commit}")" = "$COMMIT"
           node scripts/release-atomic.mjs ensure-draft --dir dist/release --tag "$TAG" --commit "$COMMIT" --repo "$GITHUB_REPOSITORY"
           release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
           test -n "$release_id"
