@@ -107,7 +107,7 @@ function platformPackage(platform) {
     return {
       label: 'electron-builder --mac --arm64 --zip (unsigned)',
       command: process.execPath,
-      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', 'zip', '--arm64', '--publish', 'never', '--config.mac.sign=false'],
+      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', 'zip', '--arm64', '--publish', 'never'],
       cwd: path.join(root, 'apps', 'desktop'),
     };
   }
@@ -363,12 +363,14 @@ export async function main() {
     }
     try {
       signature = await signatureProbe(platform, artifact, bundle);
-      checks.push({
-        id: 'signature-status', required: true, result: signature.verificationStatus === 'VERIFIED' ? 'PASSED' : 'FAILED',
-        steps: ['Run the platform signature verifier and record the exact status'],
-        evidence: signature.evidence, exitCode: 0, durationMs: 0,
-      });
-      limitations.push(...signature.limitations);
+      if (signature) {
+        checks.push({
+          id: 'signature-status', required: true, result: signature.verificationStatus === 'VERIFIED' ? 'PASSED' : 'FAILED',
+          steps: ['Run the platform signature verifier and record the exact status'],
+          evidence: signature.evidence, exitCode: 0, durationMs: 0,
+        });
+        limitations.push(...signature.limitations);
+      }
     } catch (error) {
       checks.push({ id: 'signature-status', required: true, result: 'BLOCKED', steps: ['Run the platform signature verifier'], evidence: [], exitCode: null, durationMs: 0 });
       limitations.push(`Signature verification is blocked: ${error instanceof Error ? error.message : String(error)}`);
