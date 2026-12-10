@@ -216,7 +216,7 @@ jobs:
           mkdir -p dist/release
           cp "dist/compat/compatibility-v$VERSION.json" dist/release/
           cp "dist/compat/authorization-v0.0.10.json" dist/release/authorization-v0.0.10.json
-          cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-ubuntu-x64/subject/*.tgz dist/release/
+          cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-ubuntu-x64/subject/*.tar.gz dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/subject/*.exe dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/additional-artifacts/*.zip dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip dist/release/

@@ -5,6 +5,7 @@ param(
   [Parameter(Mandatory = $true)][string]$OutputDir
 )
 $ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Utility
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 $expectedLauncher = (Get-FileHash 'scripts/ghidra-analyze-headless.mjs' -Algorithm SHA256).Hash
 
