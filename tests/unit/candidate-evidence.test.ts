@@ -24,22 +24,24 @@ async function fixture(caseId = UBU) {
 }
 
 function report(caseId = UBU) {
+  const ids = ['build', 'typecheck', 'lint', 'test', 'docs', 'package', 'subject-artifact', 'platform-smoke'];
+  if (caseId !== UBU) ids.push('desktop-runtime', 'signature-status');
   return {
     schemaVersion: 1,
     commit: COMMIT,
     runId: RUN,
     caseId,
     platform: CASE_PLATFORM[caseId],
-    arch: 'x64',
+    arch: caseId === 'platform-macos-arm64' ? 'arm64' : 'x64',
     runner: 'test-runner',
     nodeVersion: 'v22.0.0',
     startedAt: '2026-12-11T00:00:00.000Z',
     finishedAt: '2026-12-11T00:10:00.000Z',
-    checks: [{
-      id: 'build', required: true, result: 'PASSED', steps: ['npm run build'],
-      evidence: [{ path: 'build.log', sha256: sha256(Buffer.from('build ok')), kind: 'log' }],
+    checks: ids.map(id => ({
+      id, required: true, result: 'PASSED', steps: [`run ${id}`],
+      evidence: [{ path: `${id}.log`, sha256: sha256(Buffer.from(`${id} ok`)), kind: id === 'test' ? 'test-result' : 'log' }],
       exitCode: 0, durationMs: 1,
-    }],
+    })),
     subject: { path: 'subject/subject.tgz', sha256: sha256(Buffer.from('subject bytes')), size: 13 },
     allPassed: true,
     collectionStatus: 'COMPLETED',
@@ -53,8 +55,11 @@ async function completeBundle(caseId = UBU) {
   const context = await fixture(caseId);
   const value = report(caseId);
   await mkdir(path.join(context.bundle, 'subject'), { recursive: true });
-  await writeFile(path.join(context.bundle, 'build.log'), 'build ok');
-  await writeFile(path.join(context.bundle, 'subject', 'subject.tgz'), 'subject bytes');
+  for (const check of value.checks) {
+    const ref = check.evidence[0]!;
+    await writeFile(path.join(context.bundle, ref.path), `${check.id} ok`);
+  }
+  await writeFile(path.join(context.bundle, value.subject.path), 'subject bytes');
   await writeFile(path.join(context.bundle, 'candidate-report.json'), `${JSON.stringify(value, null, 2)}\n`);
   const manifest = await buildManifest(context.bundle, { commit: COMMIT, runId: RUN, caseId });
   await writeFile(path.join(context.bundle, 'evidence-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
@@ -99,11 +104,15 @@ describe('candidate evidence layout', () => {
 
 describe('candidate evidence verification', () => {
   it('verifies a complete bundle and is idempotent', async () => {
-    const { bundle } = await completeBundle();
+    const { bundle, value } = await completeBundle();
     const first = await verifyBundle(bundle, { commit: COMMIT, runId: RUN, caseId: UBU });
     const second = await verifyBundle(bundle, { commit: COMMIT, runId: RUN, caseId: UBU });
     expect(first.report.allPassed).toBe(true);
     expect(second.files).toEqual(first.files);
+    // The exact subject artifact must be covered by both the manifest and SHA256SUMS.
+    expect(first.files).toContain('subject/subject.tgz');
+    const sums = await readFile(path.join(bundle, 'SHA256SUMS.txt'), 'utf8');
+    expect(sums).toContain(value.subject.sha256 + '  subject/subject.tgz');
   });
 
   it('rejects a missing evidence file', async () => {
@@ -135,9 +144,9 @@ describe('candidate evidence verification', () => {
 
   it('rejects an incomplete report instead of inferring a missing result', async () => {
     const { bundle, value } = await completeBundle();
-    const incomplete = { ...value, checks: value.checks.filter(check => check.id !== 'build') };
+    const incomplete = { ...value, checks: value.checks.filter(check => check.id !== 'test') };
     await writeFile(path.join(bundle, 'candidate-report.json'), `${JSON.stringify(incomplete)}\n`);
-    await expect(verifyBundle(bundle, { commit: COMMIT, runId: RUN, caseId: UBU })).rejects.toThrow(/checks is empty|Invalid candidate report/i);
+    await expect(verifyBundle(bundle, { commit: COMMIT, runId: RUN, caseId: UBU })).rejects.toThrow(/missing required check test|Invalid candidate report/i);
   });
 
   it('rejects a manifest that omits a file', async () => {
@@ -213,5 +222,42 @@ describe('candidate report validation', () => {
     const value = report();
     value.subject.sha256 = '0'.repeat(64);
     expect(validateReport(value, { commit: COMMIT, runId: RUN, caseId: UBU }).join(' ')).toMatch(/subject/i);
+  });
+
+  it('rejects a report that conflates collection, platform acceptance and the release gate', () => {
+    const value = report();
+    value.platformAcceptance = 'FAILED';
+    expect(validateReport(value, { commit: COMMIT, runId: RUN, caseId: UBU }).join(' ')).toMatch(/platformAcceptance disagrees/i);
+    value.platformAcceptance = 'PASSED';
+    value.releaseGate = 'PASSED';
+    expect(validateReport(value, { commit: COMMIT, runId: RUN, caseId: UBU }).join(' ')).toMatch(/release gate/i);
+  });
+
+  it('rejects the wrong architecture for a platform case', () => {
+    const value = report('platform-macos-arm64');
+    value.arch = 'x64';
+    expect(validateReport(value, { commit: COMMIT, runId: RUN, caseId: 'platform-macos-arm64' }).join(' ')).toMatch(/arch/i);
+  });
+
+  it('requires the platform-specific smoke check', () => {
+    const value = report();
+    value.checks = value.checks.filter(check => check.id !== 'platform-smoke');
+    expect(validateReport(value, { commit: COMMIT, runId: RUN, caseId: UBU }).join(' ')).toMatch(/missing required check platform-smoke/i);
+  });
+
+  it('verifies an additional accepted artifact when one is declared', async () => {
+    const { bundle, value } = await completeBundle(WIN);
+    value.additionalArtifacts = [{ path: 'additional-artifacts/portable.zip', sha256: sha256(Buffer.from('portable')), size: 8, role: 'windows-portable' }];
+    await mkdir(path.join(bundle, 'additional-artifacts'), { recursive: true });
+    await writeFile(path.join(bundle, 'additional-artifacts/portable.zip'), 'portable');
+    await writeFile(path.join(bundle, 'candidate-report.json'), `${JSON.stringify(value)}\n`);
+    const manifest = await buildManifest(bundle, { commit: COMMIT, runId: RUN, caseId: WIN });
+    await writeFile(path.join(bundle, 'evidence-manifest.json'), `${JSON.stringify(manifest)}\n`);
+    const manifestHash = sha256(await readFile(path.join(bundle, 'evidence-manifest.json')));
+    const lines = [...manifest.files.map(file => `${file.sha256}  ${file.path}`), `${manifestHash}  evidence-manifest.json`].sort();
+    await writeFile(path.join(bundle, 'SHA256SUMS.txt'), `${lines.join('\n')}\n`);
+    await expect(verifyBundle(bundle, { commit: COMMIT, runId: RUN, caseId: WIN })).resolves.toBeTruthy();
+    await writeFile(path.join(bundle, 'additional-artifacts/portable.zip'), 'tampered');
+    await expect(verifyBundle(bundle, { commit: COMMIT, runId: RUN, caseId: WIN })).rejects.toThrow(/hash mismatch/i);
   });
 });

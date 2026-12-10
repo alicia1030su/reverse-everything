@@ -98,7 +98,7 @@ function platformPackage(platform) {
     return {
       label: 'electron-builder --mac --arm64 --zip (unsigned)',
       command: process.execPath,
-      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', '--arm64', '--zip', '--dir', '--publish', 'never', '--config.mac.sign=false'],
+      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', '--arm64', '--zip', '--publish', 'never', '--config.mac.sign=false'],
     };
   }
   throw new Error(`No packaging command for ${platform}`);
@@ -161,6 +161,51 @@ async function signatureProbe(platform, subject, bundle) {
     };
   }
   return undefined;
+}
+
+async function runPlatformSmoke(platform, artifact, bundle) {
+  if (platform === 'linux') {
+    const release = path.join(root, 'dist', 'release');
+    const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
+    const cli = (await findFiles(release, file => file.endsWith('.tgz') && /reverse-everything-cli/i.test(path.basename(file))))[0];
+    const server = (await findFiles(release, file => file.endsWith('.tar.gz') && /server/i.test(path.basename(file))))[0];
+    const skill = (await findFiles(release, file => file.endsWith('.zip') && /reverse-everything-skill/i.test(path.basename(file))))[0];
+    if (!cli || !server || !skill) throw new Error('Linux smoke packages are incomplete');
+    const result = await run('bash', [path.join(root, 'scripts', 'smoke-linux-candidate.sh'), cli, server, skill], { timeoutMs: 1_800_000 });
+    const file = 'platform-smoke.log';
+    const body = `# platform-smoke\n# command: clean CLI/server/Skill install\n# exit: ${result.code}\n\n${result.output}\n`;
+    await writeFile(path.join(bundle, file), body);
+    return { result, evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'log' }] };
+  }
+  if (platform === 'win32') {
+    const desktop = path.join(root, 'dist', 'desktop');
+    const setup = (await findFiles(desktop, file => file.endsWith('.exe') && /setup/i.test(path.basename(file))))[0];
+    const zip = (await findFiles(desktop, file => file.endsWith('.zip') && /portable/i.test(path.basename(file))))[0];
+    if (!setup || !zip) throw new Error('Windows setup/portable artifacts are incomplete');
+    const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
+    const script = path.join(root, 'scripts', 'smoke-windows-desktop.ps1');
+    const result = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Installer', setup, '-PortableZip', zip, '-Version', version, '-OutputDir', bundle], { timeoutMs: 1_800_000 });
+    const file = 'platform-smoke.log';
+    const body = `# platform-smoke\n# command: windows install and portable smoke\n# exit: ${result.code}\n\n${result.output}\n`;
+    await writeFile(path.join(bundle, file), body);
+    const evidence = [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'log' }];
+    for (const name of ['windows-install-smoke.json', 'windows-portable-smoke.json']) {
+      const output = path.join(bundle, name);
+      try {
+        const bytes = await readFile(output);
+        evidence.push({ path: name, sha256: sha256(bytes), kind: 'report' });
+      } catch { /* reported as missing by bundle verification */ }
+    }
+    return { result, evidence };
+  }
+  if (platform === 'darwin') {
+    const result = await run('bash', [path.join(root, 'scripts', 'smoke-macos-candidate.sh'), artifact], { timeoutMs: 600_000 });
+    const file = 'platform-smoke.log';
+    const body = `# platform-smoke\n# command: macOS archive/app/arm64 smoke\n# exit: ${result.code}\n\n${result.output}\n`;
+    await writeFile(path.join(bundle, file), body);
+    return { result, evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'log' }] };
+  }
+  throw new Error(`No platform smoke for ${platform}`);
 }
 
 export async function main() {
@@ -228,8 +273,26 @@ export async function main() {
   });
   console.error(`package: ${packageResult.code === 0 ? 'PASSED' : `FAILED (exit ${packageResult.code})`}`);
 
+  // The Linux clean-install smoke exercises the exact CLI, server and Skill packages, not the
+  // source tree. A package that cannot be installed and started is not an accepted subject.
+  if (platform === 'linux') {
+    for (const script of ['package-cli', 'package-skill']) {
+      const extra = await run(NPM.command, [...NPM.prefix, 'run', script], { timeoutMs: 1_800_000 });
+      const file = `${script}.log`;
+      const body = `# ${script}\n# command: npm run ${script}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${extra.code}\n\n${extra.output}\n`;
+      await writeFile(path.join(bundle, file), body);
+      checks.push({
+        id: script, required: true, result: extra.code === 0 ? 'PASSED' : 'FAILED',
+        steps: [`npm run ${script}`], evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'log' }],
+        exitCode: extra.code, durationMs: 0,
+      });
+      console.error(`${script}: ${extra.code === 0 ? 'PASSED' : `FAILED (exit ${extra.code})`}`);
+    }
+  }
+
   let subject;
   let signature;
+  const additionalArtifacts = [];
   const artifact = await findSubject(platform);
   if (!artifact) {
     checks.push({ id: 'subject-artifact', required: true, result: 'FAILED', steps: ['Build the platform subject artifact'], evidence: [], exitCode: null, durationMs: 0 });
@@ -242,6 +305,16 @@ export async function main() {
     const bytes = await readFile(subjectFile);
     subject = { path: `subject/${path.basename(artifact)}`, sha256: sha256(bytes), size: bytes.length };
     checks.push({ id: 'subject-artifact', required: true, result: 'PASSED', steps: ['Build and hash the platform subject artifact'], evidence: [{ path: subject.path, sha256: subject.sha256, kind: 'report' }], exitCode: 0, durationMs: 0 });
+    if (platform === 'win32') {
+      const portable = (await findFiles(path.join(root, 'dist', 'desktop'), file => file.endsWith('.zip') && /portable/i.test(path.basename(file))))[0];
+      if (!portable) throw new Error('Windows portable artifact was not produced');
+      const extraDir = path.join(bundle, 'additional-artifacts');
+      await mkdir(extraDir, { recursive: true });
+      const extraFile = path.join(extraDir, path.basename(portable));
+      await cp(portable, extraFile);
+      const extraBytes = await readFile(extraFile);
+      additionalArtifacts.push({ path: `additional-artifacts/${path.basename(portable)}`, sha256: sha256(extraBytes), size: extraBytes.length, role: 'windows-portable' });
+    }
     try {
       signature = await signatureProbe(platform, artifact, bundle);
       checks.push({
@@ -253,6 +326,27 @@ export async function main() {
     } catch (error) {
       checks.push({ id: 'signature-status', required: true, result: 'BLOCKED', steps: ['Run the platform signature verifier'], evidence: [], exitCode: null, durationMs: 0 });
       limitations.push(`Signature verification is blocked: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  if (artifact) {
+    try {
+      const smoke = await runPlatformSmoke(platform, artifact, bundle);
+      checks.push({
+        id: 'platform-smoke', required: true, result: smoke.result.code === 0 ? 'PASSED' : 'FAILED',
+        steps: ['Run the platform-specific clean install/archive smoke against the exact subject'],
+        evidence: smoke.evidence, exitCode: smoke.result.code, durationMs: 0,
+      });
+      console.error(`platform-smoke: ${smoke.result.code === 0 ? 'PASSED' : `FAILED (exit ${smoke.result.code})`}`);
+    } catch (error) {
+      const file = 'platform-smoke.log';
+      const body = `# platform-smoke\n# exit: blocked\n\n${error instanceof Error ? error.stack : String(error)}\n`;
+      await writeFile(path.join(bundle, file), body);
+      checks.push({
+        id: 'platform-smoke', required: true, result: 'BLOCKED', steps: ['Run the platform-specific smoke'],
+        evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'log' }], exitCode: null, durationMs: 0,
+      });
+      limitations.push(`Platform smoke is blocked: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -271,6 +365,7 @@ export async function main() {
     finishedAt,
     checks,
     subject,
+    ...(additionalArtifacts.length ? { additionalArtifacts } : {}),
     ...(signature ? { signature } : {}),
     allPassed,
     collectionStatus: 'COMPLETED',

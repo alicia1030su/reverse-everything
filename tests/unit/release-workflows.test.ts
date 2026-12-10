@@ -345,6 +345,8 @@ describe('release workflow identity gate', () => {
     expect(workflow).toContain('git tag -a "$TAG" "$COMMIT"');
     expect(workflow).toContain('node scripts/release-atomic.mjs publish');
     expect(workflow).toContain('node scripts/release-atomic.mjs verify-public');
+    expect(workflow).toContain('desktop-windows-x64/additional-artifacts/*.zip');
+    expect(workflow).toContain('docker run -d --name re-v010-health');
   });
 
   it('drives v0.0.5 upload publish and public verification by Release ID', async () => {

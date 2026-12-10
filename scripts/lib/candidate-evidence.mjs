@@ -35,6 +35,17 @@ export const CASE_PLATFORM = Object.freeze({
 
 export const REQUIRED_CASES = Object.freeze(Object.keys(PLATFORM_CASE).map(platform => PLATFORM_CASE[platform]));
 
+export const CASE_ARCH = Object.freeze({
+  'platform-ubuntu-x64': 'x64',
+  'desktop-windows-x64': 'x64',
+  'platform-macos-arm64': 'arm64',
+});
+
+/** Every platform bundle must contain these checks; a missing check is never inferred as passed. */
+export const REQUIRED_CHECK_IDS = Object.freeze([
+  'build', 'typecheck', 'lint', 'test', 'docs', 'package', 'subject-artifact', 'platform-smoke',
+]);
+
 export const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 export function isCommit(value) {
@@ -80,6 +91,7 @@ export function validateReport(report, { commit, runId, caseId } = {}) {
   if (!(report.platform in PLATFORM_CASE)) errors.push('report.platform is invalid');
   else if (PLATFORM_CASE[report.platform] !== caseId) errors.push(`report platform ${report.platform} does not match case ${caseId}`);
   if (typeof report.arch !== 'string' || !report.arch) errors.push('report.arch is missing');
+  else if (CASE_ARCH[caseId] && report.arch !== CASE_ARCH[caseId]) errors.push(`report arch ${report.arch} does not match case ${caseId} (${CASE_ARCH[caseId]})`);
   if (typeof report.runner !== 'string' || !report.runner) errors.push('report.runner is missing');
   if (typeof report.nodeVersion !== 'string' || !report.nodeVersion) errors.push('report.nodeVersion is missing');
   if (!Number.isFinite(Date.parse(report.startedAt)) || !Number.isFinite(Date.parse(report.finishedAt)) || Date.parse(report.finishedAt) < Date.parse(report.startedAt)) errors.push('report timestamps are invalid');
@@ -102,9 +114,32 @@ export function validateReport(report, { commit, runId, caseId } = {}) {
       }
     }
   }
+  const requiredIds = [...REQUIRED_CHECK_IDS];
+  if (caseId !== 'platform-ubuntu-x64') {
+    requiredIds.push('desktop-runtime', 'signature-status');
+  }
+  const presentIds = new Set(Array.isArray(report.checks) ? report.checks.map(check => check?.id).filter(Boolean) : []);
+  for (const id of requiredIds) if (!presentIds.has(id)) errors.push(`report is missing required check ${id}`);
+
+  const checksPassed = Array.isArray(report.checks) && report.checks.every(check => check?.result === 'PASSED');
   if (typeof report.allPassed !== 'boolean') errors.push('report.allPassed is invalid');
-  else if (report.allPassed !== (Array.isArray(report.checks) && report.checks.every(check => check?.result === 'PASSED'))) errors.push('report.allPassed disagrees with its checks');
+  else if (report.allPassed !== checksPassed) errors.push('report.allPassed disagrees with its checks');
+  if (report.collectionStatus !== 'COMPLETED') errors.push('report.collectionStatus must be COMPLETED');
+  else if (Array.isArray(report.checks) && report.checks.some(check => check?.result === 'NOT_RUN')) errors.push('a COMPLETED report must not contain NOT_RUN checks');
+  if (typeof report.platformAcceptance !== 'string' || !['PASSED', 'FAILED'].includes(report.platformAcceptance)) errors.push('report.platformAcceptance is invalid');
+  else if (report.platformAcceptance !== (checksPassed ? 'PASSED' : 'FAILED')) errors.push('report.platformAcceptance disagrees with its checks');
+  if (report.releaseGate !== 'NOT_EVALUATED') errors.push('collection must not claim to have evaluated the release gate');
   if (!report.subject || typeof report.subject !== 'object' || !isSafeRelative(report.subject.path) || typeof report.subject.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(report.subject.sha256) || /^0{64}$/i.test(report.subject.sha256) || !Number.isSafeInteger(report.subject.size) || report.subject.size < 0) errors.push('report.subject is invalid or uses a placeholder hash');
+  if (report.additionalArtifacts !== undefined) {
+    if (!Array.isArray(report.additionalArtifacts)) errors.push('report.additionalArtifacts is invalid');
+    else {
+      const paths = new Set();
+      for (const [index, artifact] of report.additionalArtifacts.entries()) {
+        if (!artifact || !isSafeRelative(artifact.path) || paths.has(artifact.path) || typeof artifact.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(artifact.sha256) || /^0{64}$/i.test(artifact.sha256) || !Number.isSafeInteger(artifact.size) || artifact.size < 0 || typeof artifact.role !== 'string' || !artifact.role) errors.push(`report.additionalArtifacts[${index}] is invalid`);
+        else paths.add(artifact.path);
+      }
+    }
+  }
   return errors;
 }
 
@@ -130,9 +165,9 @@ export function validateAuthorization(value) {
   return errors;
 }
 
-/** Build a manifest that covers every regular file in the bundle except itself and SHA256SUMS. */
+/** Build a manifest that covers every regular file in the bundle, recursively, except the manifest and checksums themselves. */
 export async function buildManifest(bundleDir, { commit, runId, caseId } = {}) {
-  const names = (await readdirWithFiles(bundleDir)).filter(name => name !== 'evidence-manifest.json' && name !== 'SHA256SUMS.txt').sort();
+  const names = (await listFilesRecursive(bundleDir)).filter(name => name !== 'evidence-manifest.json' && name !== 'SHA256SUMS.txt').sort();
   const files = [];
   for (const name of names) {
     const digest = await fileDigest(path.join(bundleDir, name));
@@ -141,9 +176,16 @@ export async function buildManifest(bundleDir, { commit, runId, caseId } = {}) {
   return { schemaVersion: 1, commit, runId, caseId, files };
 }
 
-async function readdirWithFiles(dir) {
+async function listFilesRecursive(dir, prefix = '') {
   const { readdir } = await import('node:fs/promises');
-  return readdir(dir, { withFileTypes: true }).then(entries => entries.filter(entry => entry.isFile()).map(entry => entry.name));
+  const entries = await readdir(dir, { withFileTypes: true });
+  const files = [];
+  for (const entry of entries.sort((left, right) => left.name.localeCompare(right.name))) {
+    const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) files.push(...await listFilesRecursive(path.join(dir, entry.name), relative));
+    else if (entry.isFile()) files.push(relative);
+  }
+  return files;
 }
 
 /** Verify manifest + SHA256SUMS + every manifest entry. Returns the verified file list. */
@@ -155,7 +197,7 @@ export async function verifyBundle(bundleDir, { commit, runId, caseId } = {}) {
   const manifest = JSON.parse(await readFile(path.join(bundleDir, 'evidence-manifest.json'), 'utf8'));
   if (manifest.schemaVersion !== 1 || manifest.commit !== report.commit || manifest.runId !== report.runId || manifest.caseId !== report.caseId) throw new Error('Evidence manifest identity does not match the report');
   const manifestPaths = new Set();
-  const actualFiles = new Set((await readdirWithFiles(bundleDir)).filter(name => name !== 'evidence-manifest.json' && name !== 'SHA256SUMS.txt'));
+  const actualFiles = new Set((await listFilesRecursive(bundleDir)).filter(name => name !== 'evidence-manifest.json' && name !== 'SHA256SUMS.txt'));
   for (const entry of manifest.files) {
     if (!isSafeRelative(entry.path) || manifestPaths.has(entry.path)) throw new Error(`Invalid or duplicate manifest path: ${entry.path}`);
     manifestPaths.add(entry.path);
@@ -185,6 +227,10 @@ export async function verifyBundle(bundleDir, { commit, runId, caseId } = {}) {
   }
   const subject = await fileDigest(path.join(bundleDir, report.subject.path));
   if (subject.sha256 !== report.subject.sha256 || subject.size !== report.subject.size) throw new Error('Subject artifact hash does not match the report');
+  for (const artifact of report.additionalArtifacts ?? []) {
+    const actual = await fileDigest(path.join(bundleDir, artifact.path));
+    if (actual.sha256 !== artifact.sha256 || actual.size !== artifact.size) throw new Error(`Additional artifact hash does not match the report: ${artifact.path}`);
+  }
 
   return { report, manifest, files: [...manifestPaths].sort() };
 }

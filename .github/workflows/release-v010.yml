@@ -183,13 +183,22 @@ jobs:
           node scripts/package-demo-assets.mjs
           node scripts/generate-openapi.mjs
           node scripts/generate-sbom.mjs
-      - name: Build and identify the Docker image
+      - name: Build and health-check the Docker image
         run: |
           set -euo pipefail
           version="$(node scripts/release-atomic.mjs version --root .)"
           docker build -t "reverse-everything:$version" .
+          docker rm -f re-v010-health >/dev/null 2>&1 || true
+          docker run -d --name re-v010-health -p 127.0.0.1:4173:4173 -e RE_ALLOW_REMOTE=true -e RE_ALLOWED_HOSTS=127.0.0.1:4173 "reverse-everything:$version" >/dev/null
+          ready=0
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:4173/api/health >/dev/null; then ready=1; break; fi
+            sleep 1
+          done
+          if [ "$ready" != 1 ]; then docker logs re-v010-health; docker rm -f re-v010-health; exit 1; fi
           image_id="$(docker image inspect --format '{{.Id}}' "reverse-everything:$version")"
           node -e 'require("node:fs").writeFileSync("dist/release/docker-image.json",JSON.stringify({image:process.argv[1],imageId:process.argv[2],commit:process.argv[3],version:process.argv[4]},null,2)+"\n")' "reverse-everything:$version" "$image_id" "${{ needs.freeze.outputs.commit }}" "$version"
+          docker rm -f re-v010-health >/dev/null
       - name: Download compatibility evidence and copy the exact accepted platform subjects
         uses: actions/download-artifact@v7
         with:
@@ -209,6 +218,7 @@ jobs:
           cp "dist/compat/authorization-v0.0.10.json" dist/release/authorization-v0.0.10.json
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-ubuntu-x64/subject/*.tgz dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/subject/*.exe dist/release/
+          cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/additional-artifacts/*.zip dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip dist/release/
           cp dist/release/reverse-everything-cli-"$VERSION".tgz dist/release/
           cp dist/release/reverse-everything-skill-"$VERSION".zip dist/release/
