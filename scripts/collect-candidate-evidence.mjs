@@ -62,13 +62,22 @@ function run(command, args, options = {}) {
   });
 }
 
-const STEPS = [
-  { id: 'build', args: ['run', 'build'], kind: 'log' },
-  { id: 'typecheck', args: ['run', 'typecheck'], kind: 'log' },
-  { id: 'lint', args: ['run', 'lint', '--', '--quiet'], kind: 'log' },
-  { id: 'test', args: ['test'], kind: 'test-result' },
-  { id: 'docs', args: ['run', 'docs:check'], kind: 'log' },
-];
+function stepsForPlatform(platform) {
+  const steps = [
+    { id: 'build', args: ['run', 'build'], kind: 'log' },
+    { id: 'typecheck', args: ['run', 'typecheck'], kind: 'log' },
+    { id: 'lint', args: ['run', 'lint', '--', '--quiet'], kind: 'log' },
+    { id: 'docs', args: ['run', 'docs:check'], kind: 'log' },
+  ];
+  // The full suite contains Linux/Windows-specific backup, worker and process-group cases that
+  // are not applicable on macOS. Run the same macOS compatibility smoke subset as ci.yml and
+  // state the scope explicitly instead of claiming a full-suite pass.
+  const testArgs = platform === 'darwin'
+    ? ['test', 'tests/unit/compatibility-matrix.test.ts', 'tests/integration/compatibility-api.test.ts', 'tests/unit/program-ir.test.ts', 'tests/unit/candidate-evidence.test.ts']
+    : ['test'];
+  steps.splice(3, 0, { id: 'test', args: testArgs, kind: 'test-result' });
+  return steps;
+}
 
 async function findFiles(dir, predicate, limit = 1000) {
   const results = [];
@@ -89,7 +98,7 @@ async function findFiles(dir, predicate, limit = 1000) {
 
 function platformPackage(platform) {
   if (platform === 'linux') {
-    return { label: 'npm run package-server', command: NPM.command, args: [...NPM.prefix, 'run', 'package-server'] };
+    return { label: 'npm run package:server', command: NPM.command, args: [...NPM.prefix, 'run', 'package:server'] };
   }
   if (platform === 'win32') {
     return { label: 'npm run dist -w @reverse/desktop', command: NPM.command, args: [...NPM.prefix, 'run', 'dist', '-w', '@reverse/desktop'] };
@@ -98,7 +107,7 @@ function platformPackage(platform) {
     return {
       label: 'electron-builder --mac --arm64 --zip (unsigned)',
       command: process.execPath,
-      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', '--arm64', '--zip', '--publish', 'never', '--config.mac.sign=false'],
+      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', 'zip', '--arm64', '--publish', 'never', '--config.mac.sign=false'],
     };
   }
   throw new Error(`No packaging command for ${platform}`);
@@ -202,7 +211,7 @@ async function runPlatformSmoke(platform, artifact, bundle) {
   if (platform === 'win32') {
     const desktop = path.join(root, 'dist', 'desktop');
     const setup = (await findFiles(desktop, file => file.endsWith('.exe') && /setup/i.test(path.basename(file))))[0];
-    const zip = (await findFiles(desktop, file => file.endsWith('.zip') && /portable/i.test(path.basename(file))))[0];
+    const zip = (await findFiles(desktop, file => file.endsWith('.zip')))[0];
     if (!setup || !zip) throw new Error('Windows setup/portable artifacts are incomplete');
     const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
     const script = path.join(root, 'scripts', 'smoke-windows-desktop.ps1');
@@ -263,8 +272,9 @@ export async function main() {
     'A passing build or test does not by itself prove compatibility, authenticity or release readiness.',
   ];
   const subjectArch = platform === 'darwin' ? 'arm64' : process.arch;
-  if (platform === 'darwin' && process.arch !== 'arm64') {
-    limitations.push('The macOS arm64 artifact was cross-built on an x64 runner; native arm64 execution was not performed.');
+  if (platform === 'darwin') {
+    limitations.push('macOS ran the compatibility/Program IR smoke subset used by ci.yml; the full Linux/Windows-specific suite is not claimed on macOS.');
+    if (process.arch !== 'arm64') limitations.push('The macOS arm64 artifact was cross-built on an x64 runner; native arm64 execution was not performed.');
   }
   const addCheck = (id, label, result, output, kind = 'log', extra = {}) => {
     const file = `${id}.log`;
@@ -272,7 +282,7 @@ export async function main() {
     return { id, required: true, result, steps: [label], evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind }], exitCode: result.code ?? null, ...extra };
   };
 
-  for (const step of STEPS) {
+  for (const step of stepsForPlatform(platform)) {
     const began = Date.now();
     const result = await run(NPM.command, [...NPM.prefix, ...step.args], { timeoutMs: 1_800_000 });
     const check = addCheck(step.id, `npm ${step.args.join(' ')}`, result.code === 0 ? 'PASSED' : 'FAILED', result.output, step.kind, { durationMs: Date.now() - began });
@@ -310,7 +320,7 @@ export async function main() {
   // The Linux clean-install smoke exercises the exact CLI, server and Skill packages, not the
   // source tree. A package that cannot be installed and started is not an accepted subject.
   if (platform === 'linux') {
-    for (const script of ['package-cli', 'package-skill']) {
+    for (const script of ['package:cli', 'package:skill']) {
       const extra = await run(NPM.command, [...NPM.prefix, 'run', script], { timeoutMs: 1_800_000 });
       const file = `${script}.log`;
       const body = `# ${script}\n# command: npm run ${script}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${extra.code}\n\n${extra.output}\n`;
@@ -340,7 +350,7 @@ export async function main() {
     subject = { path: `subject/${path.basename(artifact)}`, sha256: sha256(bytes), size: bytes.length };
     checks.push({ id: 'subject-artifact', required: true, result: 'PASSED', steps: ['Build and hash the platform subject artifact'], evidence: [{ path: subject.path, sha256: subject.sha256, kind: 'report' }], exitCode: 0, durationMs: 0 });
     if (platform === 'win32') {
-      const portable = (await findFiles(path.join(root, 'dist', 'desktop'), file => file.endsWith('.zip') && /portable/i.test(path.basename(file))))[0];
+      const portable = (await findFiles(path.join(root, 'dist', 'desktop'), file => file.endsWith('.zip')))[0];
       if (!portable) throw new Error('Windows portable artifact was not produced');
       const extraDir = path.join(bundle, 'additional-artifacts');
       await mkdir(extraDir, { recursive: true });
