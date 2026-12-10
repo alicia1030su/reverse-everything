@@ -1,7 +1,8 @@
 import { readFile, readdir, rename } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = process.cwd();
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const out = path.join(root, 'dist', 'desktop');
 const { version } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
 const entries = await readdir(out, { withFileTypes: true });

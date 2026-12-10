@@ -108,6 +108,7 @@ function platformPackage(platform) {
       label: 'electron-builder --mac --arm64 --zip (unsigned)',
       command: process.execPath,
       args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', 'zip', '--arm64', '--publish', 'never', '--config.mac.sign=false'],
+      cwd: path.join(root, 'apps', 'desktop'),
     };
   }
   throw new Error(`No packaging command for ${platform}`);
@@ -115,7 +116,7 @@ function platformPackage(platform) {
 
 async function findSubject(platform) {
   if (platform === 'linux') {
-    const files = await findFiles(path.join(root, 'dist', 'release'), file => file.endsWith('.tgz') && /server/i.test(path.basename(file)));
+    const files = await findFiles(path.join(root, 'dist', 'release'), file => file.endsWith('.tar.gz') && /server/i.test(path.basename(file)));
     return files[0];
   }
   if (platform === 'win32') {
@@ -136,7 +137,7 @@ function powershellQuote(value) {
 async function signatureProbe(platform, subject, bundle) {
   if (platform === 'win32') {
     const script = `$s=Get-AuthenticodeSignature -FilePath ${powershellQuote(subject)};[pscustomobject]@{status=[string]$s.Status;message=[string]$s.StatusMessage;signer=[string]$s.SignerCertificate.Subject}|ConvertTo-Json -Compress`;
-    const result = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 120_000 });
+    const result = await run('pwsh.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Import-Module Microsoft.PowerShell.Security; ' + script], { timeoutMs: 120_000 });
     const file = 'signature-output.txt';
     const body = `# exit: ${result.code}\n${result.output}\n`;
     await writeFile(path.join(bundle, file), body);
@@ -215,7 +216,7 @@ async function runPlatformSmoke(platform, artifact, bundle) {
     if (!setup || !zip) throw new Error('Windows setup/portable artifacts are incomplete');
     const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
     const script = path.join(root, 'scripts', 'smoke-windows-desktop.ps1');
-    const result = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Installer', setup, '-PortableZip', zip, '-Version', version, '-OutputDir', bundle], { timeoutMs: 1_800_000 });
+    const result = await run('pwsh.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, '-Installer', setup, '-PortableZip', zip, '-Version', version, '-OutputDir', bundle], { timeoutMs: 1_800_000 });
     const file = 'platform-smoke.log';
     const body = `# platform-smoke\n# command: windows install and portable smoke\n# exit: ${result.code}\n\n${result.output}\n`;
     await writeFile(path.join(bundle, file), body);
@@ -307,7 +308,7 @@ export async function main() {
     console.error(`desktop-runtime: ${runtimeResult.code === 0 ? 'PASSED' : `FAILED (exit ${runtimeResult.code})`}`);
   }
   const pkg = platformPackage(platform);
-  const packageResult = await run(pkg.command, pkg.args, { timeoutMs: 1_800_000 });
+  const packageResult = await run(pkg.command, pkg.args, { timeoutMs: 1_800_000, ...(pkg.cwd ? { cwd: pkg.cwd } : {}) });
   const packageBody = `# package\n# command: ${pkg.label}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${packageResult.code}\n\n${packageResult.output}\n`;
   await writeFile(path.join(bundle, 'package.log'), packageBody);
   checks.push({
