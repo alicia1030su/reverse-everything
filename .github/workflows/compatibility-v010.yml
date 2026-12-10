@@ -1,17 +1,68 @@
-name: Compatibility V010 Release Gate
+name: Compatibility V010 Evidence Check
+
+# Standalone verifier for a candidate evidence run. It downloads the three platform bundles,
+# assembles the final matrix from them, and runs the release gate without modifying the source
+# tree. The release workflow performs the same steps before publishing.
 
 on:
   workflow_dispatch:
+    inputs:
+      commit:
+        description: Candidate commit SHA
+        required: true
+        type: string
+      evidence-run-id:
+        description: Candidate Evidence V010 workflow run id
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
 
 jobs:
   compatibility-matrix:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
       - run: npm run build -w @reverse/contracts
-      - name: Verify candidate-bound compatibility evidence
-        run: node scripts/compatibility-matrix.mjs check-release docs/api/compatibility-v0.0.10.json --commit "$GITHUB_SHA" --evidence-root artifacts/compatibility
+      - name: Download evidence bundles
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ inputs.commit }}
+          EVIDENCE_RUN_ID: ${{ inputs.evidence-run-id }}
+        run: |
+          set -euo pipefail
+          for case in platform-ubuntu-x64 desktop-windows-x64 platform-macos-arm64; do
+            mkdir -p "dist/evidence/candidate-$COMMIT/run-$EVIDENCE_RUN_ID/$case"
+            gh run download "$EVIDENCE_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "candidate-evidence-$case" --dir "dist/evidence/candidate-$COMMIT/run-$EVIDENCE_RUN_ID/$case"
+          done
+      - name: Assemble and verify the release matrix
+        env:
+          COMMIT: ${{ inputs.commit }}
+          EVIDENCE_RUN_ID: ${{ inputs.evidence-run-id }}
+        run: |
+          set -euo pipefail
+          node scripts/apply-candidate-evidence.mjs \
+            --commit "$COMMIT" \
+            --run-id "$EVIDENCE_RUN_ID" \
+            --evidence-root dist/evidence \
+            --authorization docs/api/authorizations/v0.0.10.json \
+            --template docs/api/compatibility-v0.0.10.json \
+            --output dist/release/compatibility-v0.0.10.json
+          node scripts/compatibility-matrix.mjs check-release dist/release/compatibility-v0.0.10.json --commit "$COMMIT" --evidence-root dist/evidence
+      - uses: actions/upload-artifact@v7
+        with:
+          name: v010-compatibility-check
+          if-no-files-found: error
+          path: |
+            dist/evidence
+            dist/release/compatibility-v0.0.10.json

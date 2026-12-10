@@ -1,114 +1,307 @@
 #!/usr/bin/env node
 /**
- * Collect candidate-bound compatibility evidence for a frozen release commit.
+ * Collect candidate-bound compatibility evidence for one platform.
  *
- * This script only records what it actually observed. A check is marked PASSED only when its
- * command exited zero, and every PASSED check must carry a log the gate can hash-verify. A check
- * that cannot run on this host stays BLOCKED with the reason recorded — it is never reported as
- * passed, because the release gate would then accept a claim the evidence does not support.
+ * The command writes a self-contained, hash-verified bundle:
+ *
+ *   artifacts/compatibility/candidate-<commit>/run-<runId>/<caseId>/
+ *
+ * It records four distinct facts and never conflates them:
+ *   collectionStatus   - did every requested check run to completion?
+ *   check results      - did each individual command exit zero?
+ *   platformAcceptance - did every required check pass on this runner?
+ *   releaseGate        - always NOT_EVALUATED here; the release workflow evaluates it later.
  */
 import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { readFile, readdir, cp, mkdir, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  PLATFORM_CASE, bundleDirectory, buildManifest, sha256, verifyBundle,
+} from './lib/candidate-evidence.mjs';
 
-/**
- * Resolve how to invoke npm.
- *
- * On Windows `npm` is a `.cmd` shim, and Node refuses to spawn a batch file without a shell
- * (`EINVAL`); enabling a shell would let arguments be re-parsed by the command processor. So npm
- * is invoked through its JavaScript entry point with the current Node binary, which needs no
- * shim and no shell on any platform.
- */
-function resolveNpm() {
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+/** Resolve npm without a shell so Windows `.cmd` shims cannot re-parse arguments. */
+async function resolveNpm() {
   const dir = path.dirname(process.execPath);
-  const candidates = [
+  for (const candidate of [
     path.join(dir, 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.join(dir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
     path.join(dir, '..', 'node_modules', 'npm', 'bin', 'npm-cli.js'),
-  ];
-  for (const candidate of candidates) if (existsSync(candidate)) return { command: process.execPath, prefix: [candidate] };
-  // Fall back to PATH resolution; this works on POSIX runners.
+  ]) {
+    try { await readFile(candidate); return { command: process.execPath, prefix: [candidate] }; } catch { /* try next */ }
+  }
   return { command: 'npm', prefix: [] };
 }
 
-const NPM = resolveNpm();
+const NPM = await resolveNpm();
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
-
-/** Run a command, capturing combined output. Never throws on a non-zero exit. */
 function run(command, args, options = {}) {
   return new Promise(resolve => {
-    const child = spawn(command, args, { cwd: options.cwd ?? root, env: { ...process.env, ...(options.env ?? {}) }, shell: false });
+    const child = spawn(command, args, {
+      cwd: options.cwd ?? root,
+      env: { ...process.env, ...(options.env ?? {}) },
+      shell: false,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    });
     let output = '';
-    child.stdout?.on('data', chunk => { output += chunk.toString(); });
-    child.stderr?.on('data', chunk => { output += chunk.toString(); });
-    const timer = setTimeout(() => { child.kill('SIGKILL'); resolve({ code: null, output: `${output}\n[timed out after ${options.timeoutMs ?? 600_000} ms]` }); }, options.timeoutMs ?? 600_000);
-    child.on('error', error => { clearTimeout(timer); resolve({ code: null, output: `${output}\n[spawn failed: ${error.message}]` }); });
-    child.on('close', code => { clearTimeout(timer); resolve({ code, output }); });
+    const collect = chunk => { output = (output + chunk.toString()).slice(-4 * 1024 * 1024); };
+    child.stdout?.on('data', collect);
+    child.stderr?.on('data', collect);
+    const timer = setTimeout(() => {
+      try { process.kill(-child.pid, 'SIGKILL'); } catch { child.kill('SIGKILL'); }
+      resolve({ code: null, output: `${output}\n[timed out after ${options.timeoutMs ?? 1_800_000} ms]` });
+    }, options.timeoutMs ?? 1_800_000);
+    timer.unref();
+    child.once('error', error => { clearTimeout(timer); resolve({ code: null, output: `${output}\n[spawn failed: ${error.message}]` }); });
+    child.once('close', code => { clearTimeout(timer); resolve({ code, output }); });
   });
 }
 
-/**
- * Each step is a real command. `evidenceKind` must be one the compatibility contract accepts.
- * A step that is unavailable on this host is listed with `blockedReason` and never runs.
- */
 const STEPS = [
-  { id: 'build', args: ['run', 'build'], evidenceKind: 'log' },
-  { id: 'typecheck', args: ['run', 'typecheck'], evidenceKind: 'log' },
-  { id: 'lint', args: ['run', 'lint', '--', '--quiet'], evidenceKind: 'log' },
-  { id: 'unit-and-integration', args: ['test'], evidenceKind: 'test-result' },
-  { id: 'docs', args: ['run', 'docs:check'], evidenceKind: 'log' },
+  { id: 'build', args: ['run', 'build'], kind: 'log' },
+  { id: 'typecheck', args: ['run', 'typecheck'], kind: 'log' },
+  { id: 'lint', args: ['run', 'lint', '--', '--quiet'], kind: 'log' },
+  { id: 'test', args: ['test'], kind: 'test-result' },
+  { id: 'docs', args: ['run', 'docs:check'], kind: 'log' },
 ];
 
-async function main() {
-  const commit = process.argv[2];
-  if (!commit || !/^[0-9a-f]{40}$/.test(commit)) {
-    console.error('Usage: node scripts/collect-candidate-evidence.mjs <40-hex-commit-sha>');
+async function findFiles(dir, predicate, limit = 1000) {
+  const results = [];
+  async function walk(current, depth = 0) {
+    if (depth > 8 || results.length >= limit) return;
+    let entries;
+    try { entries = await readdir(current, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (results.length >= limit) return;
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) await walk(full, depth + 1);
+      else if (entry.isFile() && predicate(full, entry.name)) results.push(full);
+    }
+  }
+  await walk(dir);
+  return results.sort();
+}
+
+function platformPackage(platform) {
+  if (platform === 'linux') {
+    return { label: 'npm run package-server', command: NPM.command, args: [...NPM.prefix, 'run', 'package-server'] };
+  }
+  if (platform === 'win32') {
+    return { label: 'npm run dist -w @reverse/desktop', command: NPM.command, args: [...NPM.prefix, 'run', 'dist', '-w', '@reverse/desktop'] };
+  }
+  if (platform === 'darwin') {
+    return {
+      label: 'electron-builder --mac --arm64 --zip (unsigned)',
+      command: process.execPath,
+      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', '--arm64', '--zip', '--dir', '--publish', 'never', '--config.mac.sign=false'],
+    };
+  }
+  throw new Error(`No packaging command for ${platform}`);
+}
+
+async function findSubject(platform) {
+  if (platform === 'linux') {
+    const files = await findFiles(path.join(root, 'dist', 'release'), file => file.endsWith('.tgz') && /server/i.test(path.basename(file)));
+    return files[0];
+  }
+  if (platform === 'win32') {
+    const files = await findFiles(path.join(root, 'dist', 'desktop'), file => file.endsWith('.exe'));
+    return files.find(file => /setup/i.test(path.basename(file))) ?? files[0];
+  }
+  if (platform === 'darwin') {
+    const files = await findFiles(path.join(root, 'dist'), file => file.endsWith('.zip') && /reverse/i.test(path.basename(file)));
+    return files[0];
+  }
+  return undefined;
+}
+
+function powershellQuote(value) {
+  return `'${value.replace(/'/g, "''")}'`;
+}
+
+async function signatureProbe(platform, subject, bundle) {
+  if (platform === 'win32') {
+    const script = `$s=Get-AuthenticodeSignature -FilePath ${powershellQuote(subject)};[pscustomobject]@{status=[string]$s.Status;message=[string]$s.StatusMessage;signer=[string]$s.SignerCertificate.Subject}|ConvertTo-Json -Compress`;
+    const result = await run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { timeoutMs: 120_000 });
+    const file = 'signature-output.txt';
+    const body = `# exit: ${result.code}\n${result.output}\n`;
+    await writeFile(path.join(bundle, file), body);
+    let parsed;
+    try { parsed = JSON.parse(result.output.trim()); } catch { parsed = undefined; }
+    const status = String(parsed?.status ?? '').toLowerCase();
+    const signatureStatus = status === 'valid' ? 'SIGNED_AND_VALID' : ['notsigned', 'unknown'].includes(status) ? 'UNSIGNED' : 'INVALID';
+    return {
+      status: signatureStatus,
+      verificationStatus: result.code === 0 && signatureStatus !== 'INVALID' ? 'VERIFIED' : 'BLOCKED',
+      ...(parsed?.signer ? { signer: String(parsed.signer) } : {}),
+      evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
+      limitations: signatureStatus === 'SIGNED_AND_VALID' ? [] : [`Authenticode status is ${status || 'unknown'}; the artifact is not treated as signed`],
+    };
+  }
+  if (platform === 'darwin') {
+    const apps = await findFiles(path.join(root, 'dist'), file => file.endsWith('.app') && /reverse/i.test(path.basename(file)), 10);
+    const app = apps[0];
+    if (!app) throw new Error('macOS .app bundle was not found for signature verification');
+    const result = await run('/usr/bin/codesign', ['-dv', '--verbose=4', app], { timeoutMs: 120_000 });
+    const file = 'signature-output.txt';
+    const body = `# exit: ${result.code}\n${result.output}\n`;
+    await writeFile(path.join(bundle, file), body);
+    const lower = result.output.toLowerCase();
+    const unsigned = lower.includes('not signed') || lower.includes('adhoc') || lower.includes('ad-hoc');
+    return {
+      status: result.code === 0 && unsigned ? 'UNSIGNED' : 'INVALID',
+      verificationStatus: result.code === 0 ? 'VERIFIED' : 'BLOCKED',
+      evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
+      limitations: unsigned ? ['codesign reports the app as unsigned; it is not notarized and Gatekeeper may block it'] : [],
+    };
+  }
+  return undefined;
+}
+
+export async function main() {
+  const [commit, runIdInput, caseIdInput] = process.argv.slice(2);
+  if (!commit || !/^[0-9a-f]{40}$/i.test(commit)) {
+    console.error('Usage: node scripts/collect-candidate-evidence.mjs <commit> [run-id] [case-id]');
     process.exitCode = 1;
     return;
   }
-  const evidenceRoot = path.join(root, 'artifacts', 'compatibility');
-  await mkdir(evidenceRoot, { recursive: true });
+  const platform = process.platform;
+  const caseId = caseIdInput ?? PLATFORM_CASE[platform];
+  if (!(caseId in PLATFORM_CASE) || PLATFORM_CASE[platform] !== caseId) {
+    console.error(`This runner is ${platform}; it cannot collect evidence for ${caseId}`);
+    process.exitCode = 1;
+    return;
+  }
+  const runId = runIdInput || process.env.GITHUB_RUN_ID || `local-${Date.now()}`;
+  const bundle = bundleDirectory(path.join(root, 'artifacts', 'compatibility'), commit, runId, caseId);
+  await mkdir(bundle, { recursive: true });
+
   const startedAt = new Date().toISOString();
-  const results = [];
+  const checks = [];
+  const limitations = [
+    'Evidence collection success, individual check results, platform acceptance and the release gate are distinct facts.',
+    'A passing build or test does not by itself prove compatibility, authenticity or release readiness.',
+  ];
+  const addCheck = (id, label, result, output, kind = 'log', extra = {}) => {
+    const file = `${id}.log`;
+    const body = `# ${id}\n# command: ${label}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${result.code ?? 'n/a'}\n\n${output}\n`;
+    return { id, required: true, result, steps: [label], evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind }], exitCode: result.code ?? null, ...extra };
+  };
+
   for (const step of STEPS) {
     const began = Date.now();
-    const { code, output } = await run(NPM.command, [...NPM.prefix, ...step.args], { timeoutMs: 1_800_000 });
-    const passed = code === 0;
-    const file = `${step.id}.log`;
-    const body = `# ${step.id}\n# command: npm ${step.args.join(' ')}\n# commit: ${commit}\n# exit: ${code}\n# durationMs: ${Date.now() - began}\n\n${output}\n`;
-    await writeFile(path.join(evidenceRoot, file), body);
-    results.push({
-      id: step.id,
-      required: true,
-      result: passed ? 'PASSED' : 'FAILED',
-      steps: [`npm ${step.args.join(' ')}`],
-      evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: step.evidenceKind }],
-      exitCode: code,
-      durationMs: Date.now() - began,
-    });
-    console.error(`${step.id}: ${passed ? 'PASSED' : `FAILED (exit ${code})`}`);
+    const result = await run(NPM.command, [...NPM.prefix, ...step.args], { timeoutMs: 1_800_000 });
+    const check = addCheck(step.id, `npm ${step.args.join(' ')}`, result.code === 0 ? 'PASSED' : 'FAILED', result.output, step.kind, { durationMs: Date.now() - began });
+    const body = `# ${step.id}\n# command: npm ${step.args.join(' ')}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${result.code}\n# durationMs: ${check.durationMs}\n\n${result.output}\n`;
+    await writeFile(path.join(bundle, `${step.id}.log`), body);
+    check.evidence[0].sha256 = sha256(Buffer.from(body));
+    checks.push(check);
+    console.error(`${step.id}: ${check.result}`);
   }
+
+  // Build the exact platform artifact that the case verifies. Its bytes are copied into the
+  // bundle so the matrix subject hash can never refer to a different local rebuild.
+  if (platform !== 'linux') {
+    const runtimeResult = await run(process.execPath, [path.join(root, 'scripts', 'package-runtime.mjs')], { timeoutMs: 1_800_000 });
+    const runtimeBody = `# desktop-runtime\n# command: node scripts/package-runtime.mjs\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${runtimeResult.code}\n\n${runtimeResult.output}\n`;
+    await writeFile(path.join(bundle, 'desktop-runtime.log'), runtimeBody);
+    checks.push({
+      id: 'desktop-runtime', required: true, result: runtimeResult.code === 0 ? 'PASSED' : 'FAILED',
+      steps: ['node scripts/package-runtime.mjs'], evidence: [{ path: 'desktop-runtime.log', sha256: sha256(Buffer.from(runtimeBody)), kind: 'log' }],
+      exitCode: runtimeResult.code, durationMs: 0,
+    });
+    console.error(`desktop-runtime: ${runtimeResult.code === 0 ? 'PASSED' : `FAILED (exit ${runtimeResult.code})`}`);
+  }
+  const pkg = platformPackage(platform);
+  const packageResult = await run(pkg.command, pkg.args, { timeoutMs: 1_800_000 });
+  const packageBody = `# package\n# command: ${pkg.label}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${packageResult.code}\n\n${packageResult.output}\n`;
+  await writeFile(path.join(bundle, 'package.log'), packageBody);
+  checks.push({
+    id: 'package', required: true, result: packageResult.code === 0 ? 'PASSED' : 'FAILED',
+    steps: [pkg.label], evidence: [{ path: 'package.log', sha256: sha256(Buffer.from(packageBody)), kind: 'log' }],
+    exitCode: packageResult.code, durationMs: 0,
+  });
+  console.error(`package: ${packageResult.code === 0 ? 'PASSED' : `FAILED (exit ${packageResult.code})`}`);
+
+  let subject;
+  let signature;
+  const artifact = await findSubject(platform);
+  if (!artifact) {
+    checks.push({ id: 'subject-artifact', required: true, result: 'FAILED', steps: ['Build the platform subject artifact'], evidence: [], exitCode: null, durationMs: 0 });
+    limitations.push('No platform subject artifact was produced; the subject hash cannot be established.');
+  } else {
+    const subjectDir = path.join(bundle, 'subject');
+    await mkdir(subjectDir, { recursive: true });
+    const subjectFile = path.join(subjectDir, path.basename(artifact));
+    await cp(artifact, subjectFile);
+    const bytes = await readFile(subjectFile);
+    subject = { path: `subject/${path.basename(artifact)}`, sha256: sha256(bytes), size: bytes.length };
+    checks.push({ id: 'subject-artifact', required: true, result: 'PASSED', steps: ['Build and hash the platform subject artifact'], evidence: [{ path: subject.path, sha256: subject.sha256, kind: 'report' }], exitCode: 0, durationMs: 0 });
+    try {
+      signature = await signatureProbe(platform, artifact, bundle);
+      checks.push({
+        id: 'signature-status', required: true, result: signature.verificationStatus === 'VERIFIED' ? 'PASSED' : 'FAILED',
+        steps: ['Run the platform signature verifier and record the exact status'],
+        evidence: signature.evidence, exitCode: 0, durationMs: 0,
+      });
+      limitations.push(...signature.limitations);
+    } catch (error) {
+      checks.push({ id: 'signature-status', required: true, result: 'BLOCKED', steps: ['Run the platform signature verifier'], evidence: [], exitCode: null, durationMs: 0 });
+      limitations.push(`Signature verification is blocked: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  const finishedAt = new Date().toISOString();
+  const allPassed = checks.every(check => check.result === 'PASSED');
   const report = {
     schemaVersion: 1,
     commit,
-    platform: process.platform,
+    runId,
+    caseId,
+    platform,
     arch: process.arch,
-    runner: `${os.type()} ${os.release()}`,
+    runner: process.env.RE_RUNNER || `${os.type()} ${os.release()}`,
     nodeVersion: process.version,
     startedAt,
-    finishedAt: new Date().toISOString(),
-    checks: results,
-    allPassed: results.every(item => item.result === 'PASSED'),
+    finishedAt,
+    checks,
+    subject,
+    ...(signature ? { signature } : {}),
+    allPassed,
+    collectionStatus: 'COMPLETED',
+    platformAcceptance: allPassed ? 'PASSED' : 'FAILED',
+    releaseGate: 'NOT_EVALUATED',
+    limitations: [...new Set(limitations)],
   };
-  await writeFile(path.join(evidenceRoot, 'candidate-report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  console.log(JSON.stringify({ ok: report.allPassed, commit, checks: results.map(item => `${item.id}:${item.result}`) }, null, 2));
-  if (!report.allPassed) process.exitCode = 1;
+  await writeFile(path.join(bundle, 'candidate-report.json'), `${JSON.stringify(report, null, 2)}\n`);
+  const manifest = await buildManifest(bundle, { commit, runId, caseId });
+  await writeFile(path.join(bundle, 'evidence-manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
+  const manifestHash = sha256(await readFile(path.join(bundle, 'evidence-manifest.json')));
+  const sumLines = [...manifest.files.map(file => `${file.sha256}  ${file.path}`), `${manifestHash}  evidence-manifest.json`].sort();
+  await writeFile(path.join(bundle, 'SHA256SUMS.txt'), `${sumLines.join('\n')}\n`);
+
+  // Self-verify before uploading. A bundle that cannot verify locally must not leave the runner.
+  await verifyBundle(bundle, { commit, runId, caseId });
+  console.log(JSON.stringify({
+    ok: allPassed,
+    commit,
+    runId,
+    caseId,
+    collectionStatus: report.collectionStatus,
+    platformAcceptance: report.platformAcceptance,
+    releaseGate: report.releaseGate,
+    subject: report.subject,
+    checks: checks.map(check => `${check.id}:${check.result}`),
+  }, null, 2));
+  if (!allPassed) process.exitCode = 1;
 }
 
-main().catch(error => { console.error(error instanceof Error ? error.stack : String(error)); process.exitCode = 1; });
+// Keep the module importable by tests without running collection.
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  main().catch(error => { console.error(error instanceof Error ? error.stack : String(error)); process.exitCode = 1; });
+}

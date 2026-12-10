@@ -1,80 +1,297 @@
 {
   "schemaVersion": 1,
-  "productVersion": "0.0.10-dev",
+  "productVersion": "0.0.10",
   "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08",
   "cases": [
     {
       "id": "desktop-windows-x64",
       "category": "desktop",
-      "subject": { "kind": "product", "name": "Reverse Everything Windows Desktop", "version": "0.0.10-dev", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-      "scope": { "platform": "windows", "arch": "x64", "claim": "Windows desktop install, start and core analysis smoke" },
-      "authorization": { "id": "pending-release-evidence", "scope": "owned-build-artifact" },
+      "subject": {
+        "kind": "product",
+        "name": "Reverse Everything Windows Desktop",
+        "version": "0.0.10",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "scope": {
+        "platform": "windows",
+        "arch": "x64",
+        "claim": "Windows desktop install, start and core analysis smoke"
+      },
+      "authorization": {
+        "id": "pending-release-evidence",
+        "scope": "owned-build-artifact"
+      },
       "status": "UNVERIFIED",
-      "limitations": ["Candidate artifact and Authenticode verifier output are not attached to this development matrix."],
-      "checks": [{ "id": "windows-core-smoke", "required": true, "result": "NOT_RUN", "steps": ["Install candidate", "Start desktop", "Run core smoke"], "evidence": [] }],
-      "signature": { "status": null, "verificationStatus": "BLOCKED", "evidence": [] },
-      "provenance": { "productVersion": "0.0.10-dev", "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08", "runId": "development", "runner": "local", "startedAt": "2026-11-30T00:00:00.000Z", "finishedAt": "2026-11-30T00:00:00.000Z" }
+      "limitations": [
+        "Candidate artifact and Authenticode verifier output are not attached to this development matrix."
+      ],
+      "checks": [
+        {
+          "id": "windows-core-smoke",
+          "required": true,
+          "result": "NOT_RUN",
+          "steps": [
+            "Install candidate",
+            "Start desktop",
+            "Run core smoke"
+          ],
+          "evidence": []
+        }
+      ],
+      "signature": {
+        "status": null,
+        "verificationStatus": "BLOCKED",
+        "evidence": []
+      },
+      "provenance": {
+        "productVersion": "0.0.10",
+        "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08",
+        "runId": "development",
+        "runner": "local",
+        "startedAt": "2026-11-30T00:00:00.000Z",
+        "finishedAt": "2026-11-30T00:00:00.000Z"
+      }
     },
     {
       "id": "platform-ubuntu-x64",
       "category": "platform",
-      "subject": { "kind": "product", "name": "Reverse Everything Server", "version": "0.0.10-dev", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-      "scope": { "platform": "ubuntu", "arch": "x64", "claim": "Server build, API, CLI, MCP and Skill smoke" },
-      "authorization": { "id": "pending-release-evidence", "scope": "owned-build-artifact" },
+      "subject": {
+        "kind": "product",
+        "name": "Reverse Everything Server",
+        "version": "0.0.10",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "scope": {
+        "platform": "ubuntu",
+        "arch": "x64",
+        "claim": "Server build, API, CLI, MCP and Skill smoke"
+      },
+      "authorization": {
+        "id": "pending-release-evidence",
+        "scope": "owned-build-artifact"
+      },
       "status": "UNVERIFIED",
-      "limitations": ["Release candidate has not been frozen; previous CI runs do not verify this development commit."],
-      "checks": [{ "id": "ubuntu-core-smoke", "required": true, "result": "NOT_RUN", "steps": ["Build server", "Start API", "Run CLI and MCP smoke"], "evidence": [] }],
-      "provenance": { "productVersion": "0.0.10-dev", "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08", "runId": "development", "runner": "local", "startedAt": "2026-11-30T00:00:00.000Z", "finishedAt": "2026-11-30T00:00:00.000Z" }
+      "limitations": [
+        "Release candidate has not been frozen; previous CI runs do not verify this development commit."
+      ],
+      "checks": [
+        {
+          "id": "ubuntu-core-smoke",
+          "required": true,
+          "result": "NOT_RUN",
+          "steps": [
+            "Build server",
+            "Start API",
+            "Run CLI and MCP smoke"
+          ],
+          "evidence": []
+        }
+      ],
+      "provenance": {
+        "productVersion": "0.0.10",
+        "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08",
+        "runId": "development",
+        "runner": "local",
+        "startedAt": "2026-11-30T00:00:00.000Z",
+        "finishedAt": "2026-11-30T00:00:00.000Z"
+      }
     },
     {
       "id": "platform-macos-arm64",
       "category": "platform",
-      "subject": { "kind": "product", "name": "Reverse Everything macOS", "version": "0.0.10-dev", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-      "scope": { "platform": "macos", "arch": "arm64", "claim": "macOS build and core smoke" },
-      "authorization": { "id": "pending-release-evidence", "scope": "owned-build-artifact" },
+      "subject": {
+        "kind": "product",
+        "name": "Reverse Everything macOS",
+        "version": "0.0.10",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "scope": {
+        "platform": "macos",
+        "arch": "arm64",
+        "claim": "macOS build and core smoke"
+      },
+      "authorization": {
+        "id": "pending-release-evidence",
+        "scope": "owned-build-artifact"
+      },
       "status": "BLOCKED",
       "reasonCode": "NO_MACOS_CANDIDATE_EVIDENCE",
-      "limitations": ["macOS CI is defined but no candidate run, signature or notarization evidence is attached."],
-      "checks": [{ "id": "macos-core-smoke", "required": true, "result": "BLOCKED", "steps": ["Build macOS candidate", "Verify signature", "Run core smoke"], "evidence": [] }],
-      "signature": { "status": null, "verificationStatus": "BLOCKED", "evidence": [] },
-      "provenance": { "productVersion": "0.0.10-dev", "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08", "runId": "development", "runner": "local", "startedAt": "2026-11-30T00:00:00.000Z", "finishedAt": "2026-11-30T00:00:00.000Z" }
+      "limitations": [
+        "macOS CI is defined but no candidate run, signature or notarization evidence is attached."
+      ],
+      "checks": [
+        {
+          "id": "macos-core-smoke",
+          "required": true,
+          "result": "BLOCKED",
+          "steps": [
+            "Build macOS candidate",
+            "Verify signature",
+            "Run core smoke"
+          ],
+          "evidence": []
+        }
+      ],
+      "signature": {
+        "status": null,
+        "verificationStatus": "BLOCKED",
+        "evidence": []
+      },
+      "provenance": {
+        "productVersion": "0.0.10",
+        "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08",
+        "runId": "development",
+        "runner": "local",
+        "startedAt": "2026-11-30T00:00:00.000Z",
+        "finishedAt": "2026-11-30T00:00:00.000Z"
+      }
     },
     {
       "id": "game-pixelknight-open-source",
       "category": "game-client",
-      "subject": { "kind": "open-source-client", "name": "Pixelknight", "version": "retained-fixture", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "license": "see retained fixture" },
-      "scope": { "platform": "browser", "arch": "web", "claim": "Original open-source client behavior compatibility" },
-      "authorization": { "id": "pending-current-client-evidence", "scope": "retained-open-source-fixture" },
+      "subject": {
+        "kind": "open-source-client",
+        "name": "Pixelknight",
+        "version": "0.0.10",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+        "license": "see retained fixture"
+      },
+      "scope": {
+        "platform": "browser",
+        "arch": "web",
+        "claim": "Original open-source client behavior compatibility"
+      },
+      "authorization": {
+        "id": "pending-current-client-evidence",
+        "scope": "retained-open-source-fixture"
+      },
       "status": "UNVERIFIED",
-      "limitations": ["Historical v0.0.7 evidence is not bound to the current candidate and cannot be promoted to VERIFIED."],
-      "checks": [{ "id": "pixelknight-current-client", "required": true, "result": "NOT_RUN", "steps": ["Pin client hash", "Run multi-client behavior suite", "Attach raw logs"], "evidence": [] }],
-      "provenance": { "productVersion": "0.0.10-dev", "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08", "runId": "development", "runner": "local", "startedAt": "2026-11-30T00:00:00.000Z", "finishedAt": "2026-11-30T00:00:00.000Z" }
+      "limitations": [
+        "Historical v0.0.7 evidence is not bound to the current candidate and cannot be promoted to VERIFIED."
+      ],
+      "checks": [
+        {
+          "id": "pixelknight-current-client",
+          "required": true,
+          "result": "NOT_RUN",
+          "steps": [
+            "Pin client hash",
+            "Run multi-client behavior suite",
+            "Attach raw logs"
+          ],
+          "evidence": []
+        }
+      ],
+      "provenance": {
+        "productVersion": "0.0.10",
+        "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08",
+        "runId": "development",
+        "runner": "local",
+        "startedAt": "2026-11-30T00:00:00.000Z",
+        "finishedAt": "2026-11-30T00:00:00.000Z"
+      }
     },
     {
       "id": "physical-device-authorized-readonly",
       "category": "physical-device",
-      "subject": { "kind": "physical-device", "name": "Unspecified physical device", "version": "unknown", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-      "scope": { "platform": "hardware", "arch": "unknown", "claim": "Read-only device enumeration" },
-      "authorization": { "id": "not-provided", "scope": "none" },
+      "subject": {
+        "kind": "physical-device",
+        "name": "Unspecified physical device",
+        "version": "0.0.10",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "scope": {
+        "platform": "hardware",
+        "arch": "unknown",
+        "claim": "Read-only device enumeration"
+      },
+      "authorization": {
+        "id": "not-provided",
+        "scope": "none"
+      },
       "status": "BLOCKED",
       "reasonCode": "NO_AUTHORIZED_DEVICE",
-      "limitations": ["No physical device or explicit authorization was provided; no write, flash or bypass operation is permitted."],
-      "checks": [{ "id": "readonly-enumeration", "required": true, "result": "BLOCKED", "steps": ["Provide device", "Confirm authorization", "Enumerate read-only"], "evidence": [] }],
-      "provenance": { "productVersion": "0.0.10-dev", "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08", "runId": "development", "runner": "local", "startedAt": "2026-11-30T00:00:00.000Z", "finishedAt": "2026-11-30T00:00:00.000Z" }
+      "limitations": [
+        "No physical device or explicit authorization was provided; no write, flash or bypass operation is permitted."
+      ],
+      "checks": [
+        {
+          "id": "readonly-enumeration",
+          "required": true,
+          "result": "BLOCKED",
+          "steps": [
+            "Provide device",
+            "Confirm authorization",
+            "Enumerate read-only"
+          ],
+          "evidence": []
+        }
+      ],
+      "provenance": {
+        "productVersion": "0.0.10",
+        "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08",
+        "runId": "development",
+        "runner": "local",
+        "startedAt": "2026-11-30T00:00:00.000Z",
+        "finishedAt": "2026-11-30T00:00:00.000Z"
+      }
     },
     {
       "id": "commercial-client-unspecified",
       "category": "game-client",
-      "subject": { "kind": "commercial-client", "name": "Unspecified commercial client", "version": "unknown", "sha256": "0000000000000000000000000000000000000000000000000000000000000000" },
-      "scope": { "platform": "unknown", "arch": "unknown", "claim": "Commercial client compatibility" },
-      "authorization": { "id": "not-provided", "scope": "none" },
+      "subject": {
+        "kind": "commercial-client",
+        "name": "Unspecified commercial client",
+        "version": "0.0.10",
+        "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "scope": {
+        "platform": "unknown",
+        "arch": "unknown",
+        "claim": "Commercial client compatibility"
+      },
+      "authorization": {
+        "id": "not-provided",
+        "scope": "none"
+      },
       "status": "BLOCKED",
       "reasonCode": "NO_LICENSE_OR_AUTHORIZATION",
-      "limitations": ["Open-source client results must not be extrapolated to a commercial client."],
-      "checks": [{ "id": "commercial-client-suite", "required": true, "result": "BLOCKED", "steps": ["Provide licensed client", "Bind hash and authorization", "Run behavior suite"], "evidence": [] }],
-      "provenance": { "productVersion": "0.0.10-dev", "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08", "runId": "development", "runner": "local", "startedAt": "2026-11-30T00:00:00.000Z", "finishedAt": "2026-11-30T00:00:00.000Z" }
+      "limitations": [
+        "Open-source client results must not be extrapolated to a commercial client."
+      ],
+      "checks": [
+        {
+          "id": "commercial-client-suite",
+          "required": true,
+          "result": "BLOCKED",
+          "steps": [
+            "Provide licensed client",
+            "Bind hash and authorization",
+            "Run behavior suite"
+          ],
+          "evidence": []
+        }
+      ],
+      "provenance": {
+        "productVersion": "0.0.10",
+        "commit": "827fcaab7e4366ff6ca724fb29096c49271f7f08",
+        "runId": "development",
+        "runner": "local",
+        "startedAt": "2026-11-30T00:00:00.000Z",
+        "finishedAt": "2026-11-30T00:00:00.000Z"
+      }
     }
   ],
-  "summary": { "VERIFIED": 0, "PARTIAL": 0, "UNVERIFIED": 3, "BLOCKED": 3, "UNSUPPORTED": 0 },
-  "signatures": { "SIGNED_AND_VALID": 0, "UNSIGNED": 0, "INVALID": 0 }
+  "summary": {
+    "VERIFIED": 0,
+    "PARTIAL": 0,
+    "UNVERIFIED": 3,
+    "BLOCKED": 3,
+    "UNSUPPORTED": 0
+  },
+  "signatures": {
+    "SIGNED_AND_VALID": 0,
+    "UNSIGNED": 0,
+    "INVALID": 0
+  }
 }

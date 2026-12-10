@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes, scrypt } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -416,7 +417,11 @@ export const gameAdapter=defineAdapter({
     const port=await freePort(); const require=createRequire(import.meta.url); let nodePath=process.env.NODE_PATH??'';let dependencyRoot=path.dirname(dir);
     try{const wsEntry=require.resolve('ws');dependencyRoot=path.dirname(path.dirname(wsEntry));nodePath=[dependencyRoot,nodePath].filter(Boolean).join(path.delimiter);}catch{}
     const minimalEnv:NodeJS.ProcessEnv={};for(const key of ['SystemRoot','WINDIR','ComSpec','PATH','PATHEXT','TEMP','TMP'])if(process.env[key])minimalEnv[key]=process.env[key];Object.assign(minimalEnv,{PORT:String(port),DATA_DIR:path.join(dir,'data'),NODE_PATH:nodePath,NO_COLOR:'1'});
-    const runtimeReadRoots=[dir,dependencyRoot,path.dirname(process.execPath)];const runtimeDataDir=path.join(dir,'data');await mkdir(runtimeDataDir,{recursive:true,mode:0o700});for(const match of (process.env.NODE_OPTIONS??'').matchAll(/(?:--require|--import)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s]+))/g)){const runtimeHook=match[1]??match[2]??match[3];if(runtimeHook)runtimeReadRoots.push(path.resolve(runtimeHook));}
+    // Node's permission model checks the *real* path while resolving modules. On macOS
+    // `os.tmpdir()` is `/var/folders/...`, which realpaths to `/private/var/folders/...`; allowing
+    // only the former makes entry-point resolution itself fail with `realpathSync` restricted.
+    // Canonicalise every permission root before passing it to the child.
+    const rawRuntimeDataDir=path.join(dir,'data');await mkdir(rawRuntimeDataDir,{recursive:true,mode:0o700});const runtimeDataDir=realpathSync(rawRuntimeDataDir);const runtimeReadRoots=[dir,dependencyRoot,path.dirname(process.execPath)].map(root=>realpathSync(root));for(const match of (process.env.NODE_OPTIONS??'').matchAll(/(?:--require|--import)(?:=|\s+)(?:"([^"]+)"|'([^']+)'|([^\s]+))/g)){const runtimeHook=match[1]??match[2]??match[3];if(runtimeHook)runtimeReadRoots.push(realpathSync(path.resolve(runtimeHook)));}
     ctx.signal.throwIfAborted();const child=spawn(process.execPath,['--permission',...runtimeReadRoots.flatMap(root=>['--allow-fs-read',root]),'--allow-fs-write',runtimeDataDir,'--import',pathToFileURL(path.join(dir,'runtime-guard.mjs')).href,path.join(dir,'server.mjs')],{cwd:dir,detached:true,windowsHide:true,env:minimalEnv,stdio:['ignore','pipe','pipe']});
     const unregisterProcess=ctx.registerProcess?.(child.pid!);let aborted=false;const onAbort=()=>{aborted=true;void terminateChild(child);};ctx.signal.addEventListener('abort',onAbort,{once:true});if(ctx.signal.aborted)onAbort();
     let outputBuffer:Buffer=Buffer.alloc(0);let errors:Buffer=Buffer.alloc(0);let outputTruncated=false;const capture=(current:Buffer,chunk:Uint8Array):Buffer=>{if(current.length>=MAX_GENERATED_OUTPUT_BYTES){outputTruncated=true;return current;}const combined=Buffer.concat([current,chunk]);if(combined.length>MAX_GENERATED_OUTPUT_BYTES)outputTruncated=true;return combined.subarray(0,MAX_GENERATED_OUTPUT_BYTES);};const checks:{name:string;passed:boolean;details?:string}[]=[];

@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish only after the compatibility gate and candidate asset verification pass
+        description: Publish only after compatibility, real-model, blind-test and asset verification pass
         required: false
         default: false
         type: boolean
@@ -12,6 +12,10 @@ on:
         description: Type PUBLISH v0.0.10 to authorize the annotated tag and release
         required: false
         default: ''
+        type: string
+      evidence-run-id:
+        description: Candidate Evidence V010 workflow run id that produced the three platform bundles
+        required: true
         type: string
 
 permissions:
@@ -32,7 +36,10 @@ jobs:
       tag: ${{ steps.meta.outputs.tag }}
     steps:
       - uses: actions/checkout@v7
-        with: { ref: main, fetch-depth: 0, persist-credentials: false }
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
       - id: meta
         shell: bash
         env:
@@ -46,6 +53,7 @@ jobs:
           test "$commit" = "$(git rev-parse origin/main)"
           version="$(node scripts/release-atomic.mjs version --root .)"
           test "$version" = "0.0.10"
+          test -s docs/api/authorizations/v0.0.10.json
           node scripts/verify-release-workflows.mjs --repo "$GITHUB_REPOSITORY" --commit "$commit" --branch main --current-workflow "$WORKFLOW_NAME" --current-run-id "$GITHUB_RUN_ID"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -60,63 +68,197 @@ jobs:
           ref: ${{ needs.freeze.outputs.commit }}
           persist-credentials: false
       - uses: actions/setup-node@v7
-        with: { node-version: 22 }
+        with:
+          node-version: 22
       - run: npm ci --ignore-scripts
       - run: npm run build -w @reverse/contracts
-      - name: Enforce candidate-bound three-platform evidence
+      - name: Download the exact three platform evidence bundles
         env:
-          EXPECTED_COMMIT: ${{ needs.freeze.outputs.commit }}
-        run: node scripts/compatibility-matrix.mjs check-release docs/api/compatibility-v0.0.10.json --commit "$EXPECTED_COMMIT" --evidence-root artifacts/compatibility
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.freeze.outputs.commit }}
+          EVIDENCE_RUN_ID: ${{ inputs.evidence-run-id }}
+        run: |
+          set -euo pipefail
+          for case in platform-ubuntu-x64 desktop-windows-x64 platform-macos-arm64; do
+            mkdir -p "dist/evidence/candidate-$COMMIT/run-$EVIDENCE_RUN_ID/$case"
+            gh run download "$EVIDENCE_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+              --name "candidate-evidence-$case" --dir "dist/evidence/candidate-$COMMIT/run-$EVIDENCE_RUN_ID/$case"
+          done
+      - name: Assemble the final matrix from evidence, authorization and real subject hashes
+        env:
+          COMMIT: ${{ needs.freeze.outputs.commit }}
+          EVIDENCE_RUN_ID: ${{ inputs.evidence-run-id }}
+        run: |
+          set -euo pipefail
+          node scripts/apply-candidate-evidence.mjs \
+            --commit "$COMMIT" \
+            --run-id "$EVIDENCE_RUN_ID" \
+            --evidence-root dist/evidence \
+            --authorization docs/api/authorizations/v0.0.10.json \
+            --template docs/api/compatibility-v0.0.10.json \
+            --output dist/release/compatibility-v0.0.10.json
+          node scripts/compatibility-matrix.mjs check-release dist/release/compatibility-v0.0.10.json --commit "$COMMIT" --evidence-root dist/evidence
+      - uses: actions/upload-artifact@v7
+        with:
+          name: v010-compatibility
+          if-no-files-found: error
+          path: |
+            dist/evidence
+            dist/release/compatibility-v0.0.10.json
+            docs/api/authorizations/v0.0.10.json
 
   candidate:
     needs: [freeze, compatibility]
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.freeze.outputs.commit }}
           persist-credentials: false
       - uses: actions/setup-node@v7
-        with: { node-version: 22 }
-      - run: npm ci --ignore-scripts
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
       - run: npm run build
       - run: npm run typecheck
       - run: npm run lint -- --quiet
       - run: npm test
       - run: npm run docs:check
       - run: node scripts/check-skip-coverage.mjs
-      - run: node scripts/package-cli.mjs
-      - run: node scripts/package-server.mjs
-      - run: node scripts/package-skill.mjs
-      - run: node scripts/generate-openapi.mjs
-      - name: Assemble candidate release assets
+      - name: Require eight-stage real model evidence
         shell: bash
         env:
-          EXPECTED_COMMIT: ${{ needs.freeze.outputs.commit }}
-          EXPECTED_VERSION: ${{ needs.freeze.outputs.version }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REAL_MODEL_BASE_URL: ${{ vars.REAL_MODEL_BASE_URL }}
+          REAL_MODEL_NAME: ${{ vars.REAL_MODEL_NAME }}
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-          version="$EXPECTED_VERSION"
+          node scripts/validate-v009-real-model.mjs \
+            --base-url "${REAL_MODEL_BASE_URL:?REAL_MODEL_BASE_URL is required}" \
+            --model "${REAL_MODEL_NAME:?REAL_MODEL_NAME is required}" \
+            --api-key-env OPENAI_API_KEY \
+            --program-ir tests/fixtures/program-ir/ghidra-metadata.json \
+            --function sum_bytes \
+            --output-dir artifacts/v010-real-model
+          node --input-type=module <<'NODE'
+          import { readFile } from 'node:fs/promises';
+          const report = JSON.parse(await readFile('artifacts/v010-real-model/real-model-report.json', 'utf8'));
+          if (report.status !== 'PASSED' || report.realModel?.realModelCalled !== true || report.realModel.requests.length !== 8) throw new Error('Eight-stage real model evidence is required');
+          NODE
+      - name: Require three isolated blind reconstructions
+        shell: bash
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          REAL_MODEL_BASE_URL: ${{ vars.REAL_MODEL_BASE_URL }}
+          REAL_MODEL_NAME: ${{ vars.REAL_MODEL_NAME }}
+        run: |
+          set -euo pipefail
+          for case_id in alpha beta gamma; do
+            node scripts/reconstruct-blind-with-model.mjs \
+              --case "$case_id" \
+              --base-url "${REAL_MODEL_BASE_URL:?REAL_MODEL_BASE_URL is required}" \
+              --model "${REAL_MODEL_NAME:?REAL_MODEL_NAME is required}" \
+              --api-key-env OPENAI_API_KEY \
+              --confirm-isolated \
+              --output-dir "artifacts/blind-$case_id"
+            cp "tests/fixtures/blind/libcase_$case_id.so" "artifacts/blind-$case_id/binary.so"
+          done
+      - name: Verify real two-version Binary Diff
+        env:
+          BINARY_DIFF_OUTPUT_DIR: ${{ github.workspace }}/artifacts/binary-diff
+        run: node scripts/verify-binary-diff.mjs
+      - name: Package generic release assets
+        run: |
+          set -euo pipefail
+          node scripts/package-cli.mjs
+          node scripts/package-server.mjs
+          node scripts/package-skill.mjs
+          node scripts/package-demo-assets.mjs
+          node scripts/generate-openapi.mjs
+          node scripts/generate-sbom.mjs
+      - name: Build and identify the Docker image
+        run: |
+          set -euo pipefail
+          version="$(node scripts/release-atomic.mjs version --root .)"
+          docker build -t "reverse-everything:$version" .
+          image_id="$(docker image inspect --format '{{.Id}}' "reverse-everything:$version")"
+          node -e 'require("node:fs").writeFileSync("dist/release/docker-image.json",JSON.stringify({image:process.argv[1],imageId:process.argv[2],commit:process.argv[3],version:process.argv[4]},null,2)+"\n")' "reverse-everything:$version" "$image_id" "${{ needs.freeze.outputs.commit }}" "$version"
+      - name: Download compatibility evidence and copy the exact accepted platform subjects
+        uses: actions/download-artifact@v7
+        with:
+          name: v010-compatibility
+          path: dist/compat
+      - name: Assemble the release asset directory
+        shell: bash
+        env:
+          COMMIT: ${{ needs.freeze.outputs.commit }}
+          EVIDENCE_RUN_ID: ${{ inputs.evidence-run-id }}
+          VERSION: ${{ needs.freeze.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
           mkdir -p dist/release
-          cp "docs/api/compatibility-v$version.json" dist/release/
-          cp "docs/api/openapi-v$version.json" dist/release/
-          cp dist/release/*.tgz dist/release/
-          cp dist/release/*.zip dist/release/ 2>/dev/null || true
-          tar -czf dist/release/compatibility-evidence.tar.gz artifacts/compatibility
-          cd dist/release
-          sha256sum * > SHA256SUMS.txt
-          test -s SHA256SUMS.txt
+          cp "dist/compat/compatibility-v$VERSION.json" dist/release/
+          cp "dist/compat/authorizations/v0.0.10.json" dist/release/authorization-v0.0.10.json
+          cp dist/compat/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-ubuntu-x64/subject/*.tgz dist/release/
+          cp dist/compat/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/subject/*.exe dist/release/
+          cp dist/compat/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip dist/release/
+          cp dist/release/reverse-everything-cli-"$VERSION".tgz dist/release/
+          cp dist/release/reverse-everything-skill-"$VERSION".zip dist/release/
+          cp dist/release/openapi-v"$VERSION".json dist/release/
+          cp dist/release/SBOM-v"$VERSION".json dist/release/
+          cp dist/release/demo-evidence.json dist/release/
+          cp dist/release/reverse-everything-game-compat-demo-"$VERSION".zip dist/release/
+          cp dist/release/reverse-everything-legacy-demo-"$VERSION".zip dist/release/
+          test -s dist/release/docker-image.json
+          tar -czf dist/release/compatibility-evidence.tar.gz -C dist/compat .
+      - name: Generate and verify release provenance
+        shell: bash
+        env:
+          COMMIT: ${{ needs.freeze.outputs.commit }}
+          VERSION: ${{ needs.freeze.outputs.version }}
+          TAG: ${{ needs.freeze.outputs.tag }}
+          RUN_ID: ${{ github.run_id }}
+          ACCEPTANCE_RUN_ID: ${{ inputs.evidence-run-id }}
+        run: |
+          set -euo pipefail
+          node scripts/release-provenance.mjs generate \
+            --dir dist/release --commit "$COMMIT" --ref refs/heads/main \
+            --version "$VERSION" --tag "$TAG" --run-id "$RUN_ID" --acceptance-run-id "$ACCEPTANCE_RUN_ID" \
+            --check frozen-main-commit \
+            --check linux-quality \
+            --check docs-version-skill \
+            --check clean-cli-server-skill-smoke \
+            --check docker-health \
+            --check windows-install-smoke \
+            --check windows-portable-smoke \
+            --check platform-ubuntu-x64 \
+            --check desktop-windows-x64 \
+            --check platform-macos-arm64 \
+            --check real-model-eight-stage \
+            --check blind-three-cases \
+            --check binary-diff-real \
+            --check candidate-assets-present
+          node scripts/release-provenance.mjs verify \
+            --dir dist/release --tag "$TAG" --version "$VERSION" \
+            --tag-commit "$COMMIT" --skip-tag-check
+          test -s dist/release/SHA256SUMS.txt
       - uses: actions/upload-artifact@v7
         with:
-          name: v010-candidate
+          name: candidate-0.0.10
           if-no-files-found: error
           path: dist/release/*
+          retention-days: 30
 
-  publish:
+  tag-draft:
     needs: [freeze, compatibility, candidate]
-    if: inputs.publish
     runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ needs.freeze.outputs.commit }}
+      tag: ${{ needs.freeze.outputs.tag }}
+      release_id: ${{ steps.draft.outputs.release_id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -125,24 +267,92 @@ jobs:
           persist-credentials: true
       - uses: actions/download-artifact@v7
         with:
-          name: v010-candidate
+          name: candidate-0.0.10
           path: dist/release
-      - name: Verify assets and create annotated release
+      - name: Create the annotated tag and one Draft Release
+        id: draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          EXPECTED_COMMIT: ${{ needs.freeze.outputs.commit }}
-          EXPECTED_TAG: ${{ needs.freeze.outputs.tag }}
+          COMMIT: ${{ needs.freeze.outputs.commit }}
+          TAG: ${{ needs.freeze.outputs.tag }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          if ! git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
+            git tag -a "$TAG" "$COMMIT" -m "Reverse Everything $TAG"
+            git push origin "$TAG"
+          fi
+          node scripts/release-atomic.mjs ensure-draft --dir dist/release --tag "$TAG" --commit "$COMMIT" --repo "$GITHUB_REPOSITORY"
+          release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .id")"
+          test -n "$release_id"
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+
+  upload-verify:
+    needs: tag-draft
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.tag-draft.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: candidate-0.0.10
+          path: dist/release
+      - name: Upload the exact accepted assets to the Draft
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.tag-draft.outputs.commit }}
+          TAG: ${{ needs.tag-draft.outputs.tag }}
+          RELEASE_ID: ${{ needs.tag-draft.outputs.release_id }}
+        run: node scripts/release-atomic.mjs upload --dir dist/release --tag "$TAG" --commit "$COMMIT" --repo "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID"
+      - name: Verify every Draft asset name, size and digest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.tag-draft.outputs.commit }}
+          TAG: ${{ needs.tag-draft.outputs.tag }}
+          RELEASE_ID: ${{ needs.tag-draft.outputs.release_id }}
+        run: node scripts/release-atomic.mjs verify-draft --dir dist/release --tag "$TAG" --commit "$COMMIT" --repo "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID"
+
+  publish-stable:
+    needs: [tag-draft, upload-verify]
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.tag-draft.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v7
+        with:
+          name: candidate-0.0.10
+          path: dist/release
+      - name: Publish stable latest once and verify the public address
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.tag-draft.outputs.commit }}
+          TAG: ${{ needs.tag-draft.outputs.tag }}
+          RELEASE_ID: ${{ needs.tag-draft.outputs.release_id }}
           CONFIRMATION: ${{ inputs.confirmation }}
         run: |
           set -euo pipefail
-          test "$CONFIRMATION" = "PUBLISH $EXPECTED_TAG"
-          test "$(git rev-parse HEAD)" = "$EXPECTED_COMMIT"
-          cd dist/release
-          sha256sum -c SHA256SUMS.txt
-          cd ../..
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$EXPECTED_TAG" "$EXPECTED_COMMIT" -m "Reverse Everything $EXPECTED_TAG"
-          git push origin "$EXPECTED_TAG"
-          gh release create "$EXPECTED_TAG" dist/release/* --target "$EXPECTED_COMMIT" --title "Reverse Everything $EXPECTED_TAG" --notes "Published after candidate-bound compatibility evidence and asset verification."
+          test "$CONFIRMATION" = "PUBLISH $TAG"
+          node scripts/release-atomic.mjs publish --dir dist/release --tag "$TAG" --commit "$COMMIT" --repo "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID"
+      - name: Re-download public assets and verify checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.tag-draft.outputs.commit }}
+          TAG: ${{ needs.tag-draft.outputs.tag }}
+          RELEASE_ID: ${{ needs.tag-draft.outputs.release_id }}
+        run: node scripts/release-atomic.mjs verify-public --dir dist/release --tag "$TAG" --commit "$COMMIT" --repo "$GITHUB_REPOSITORY" --release-id "$RELEASE_ID"
