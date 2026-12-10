@@ -18,7 +18,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  PLATFORM_CASE, bundleDirectory, buildManifest, sha256, verifyBundle,
+  CASE_PLATFORM, PLATFORM_CASE, bundleDirectory, buildManifest, sha256, verifyBundle,
 } from './lib/candidate-evidence.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -231,6 +231,12 @@ async function runPlatformSmoke(platform, artifact, bundle) {
   throw new Error(`No platform smoke for ${platform}`);
 }
 
+export function assertCaseForPlatform(platform, caseId) {
+  if (!(caseId in CASE_PLATFORM) || CASE_PLATFORM[caseId] !== platform) {
+    throw new Error(`This runner is ${platform}; it cannot collect evidence for ${caseId}`);
+  }
+}
+
 export async function main() {
   const [commit, runIdInput, caseIdInput] = process.argv.slice(2);
   if (!commit || !/^[0-9a-f]{40}$/i.test(commit)) {
@@ -240,8 +246,10 @@ export async function main() {
   }
   const platform = process.platform;
   const caseId = caseIdInput ?? PLATFORM_CASE[platform];
-  if (!(caseId in PLATFORM_CASE) || PLATFORM_CASE[platform] !== caseId) {
-    console.error(`This runner is ${platform}; it cannot collect evidence for ${caseId}`);
+  try {
+    assertCaseForPlatform(platform, caseId);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
     process.exitCode = 1;
     return;
   }
