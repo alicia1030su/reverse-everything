@@ -31,6 +31,8 @@ extraResources:
     to: LICENSE
   - from: ../../NOTICE
     to: NOTICE
+mac:
+  sign: false
 win:
   signAndEditExecutable: false
   artifactName: Reverse-Everything-Setup-${version}-win-${arch}.${ext}

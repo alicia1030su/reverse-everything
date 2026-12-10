@@ -11,7 +11,7 @@ $expectedLauncher = (Get-FileHash 'scripts/ghidra-analyze-headless.mjs' -Algorit
 
 function Assert-LauncherLayout([string]$Root) {
   $launchers = @(Get-ChildItem $Root -Filter 'ghidra-analyze-headless.mjs' -Recurse -File)
-  foreach ($pattern in @('\resources\scripts\ghidra-analyze-headless\.mjs$', '\resources\node_modules\scripts\ghidra-analyze-headless\.mjs$')) {
+  foreach ($pattern in @('\\resources\\scripts\\ghidra-analyze-headless\.mjs$', '\\resources\\node_modules\\scripts\\ghidra-analyze-headless\.mjs$')) {
     $launcher = $launchers | Where-Object { $_.FullName -match $pattern } | Select-Object -First 1
     if (-not $launcher) { throw "Desktop Ghidra launcher layout missing: $pattern" }
     if ((Get-FileHash $launcher.FullName -Algorithm SHA256).Hash -ne $expectedLauncher) { throw "Desktop Ghidra launcher mismatch: $($launcher.FullName)" }
