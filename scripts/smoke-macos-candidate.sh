@@ -18,7 +18,7 @@ if [ ! -x "$executable" ]; then
   executable="$(find "$app/Contents/MacOS" -type f -perm +111 -print -quit)"
 fi
 if [ -z "$executable" ] || [ ! -x "$executable" ]; then echo 'macOS app executable not found' >&2; exit 1; fi
-lipo -info "$executable" >"$work/lipo.log"
+lipo -info "$executable" 2>&1 | tee "$work/lipo.log"
 grep -q 'arm64' "$work/lipo.log"
 test -s "$app/Contents/Resources/app.asar"
 echo "macOS archive integrity, app layout and arm64 slice verified"
