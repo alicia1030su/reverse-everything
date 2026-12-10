@@ -98,14 +98,19 @@ jobs:
             --template docs/api/compatibility-v0.0.10.json \
             --output dist/release/compatibility-v0.0.10.json
           node scripts/compatibility-matrix.mjs check-release dist/release/compatibility-v0.0.10.json --commit "$COMMIT" --evidence-root dist/evidence
+      - name: Stage the compatibility artifact
+        run: |
+          set -euo pipefail
+          rm -rf dist/compat-artifact
+          mkdir -p dist/compat-artifact
+          cp -a dist/evidence dist/compat-artifact/evidence
+          cp dist/release/compatibility-v0.0.10.json dist/compat-artifact/compatibility-v0.0.10.json
+          cp docs/api/authorizations/v0.0.10.json dist/compat-artifact/authorization-v0.0.10.json
       - uses: actions/upload-artifact@v7
         with:
           name: v010-compatibility
           if-no-files-found: error
-          path: |
-            dist/evidence
-            dist/release/compatibility-v0.0.10.json
-            docs/api/authorizations/v0.0.10.json
+          path: dist/compat-artifact/
 
   candidate:
     needs: [freeze, compatibility]
@@ -201,10 +206,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$COMMIT"
           mkdir -p dist/release
           cp "dist/compat/compatibility-v$VERSION.json" dist/release/
-          cp "dist/compat/authorizations/v0.0.10.json" dist/release/authorization-v0.0.10.json
-          cp dist/compat/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-ubuntu-x64/subject/*.tgz dist/release/
-          cp dist/compat/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/subject/*.exe dist/release/
-          cp dist/compat/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip dist/release/
+          cp "dist/compat/authorization-v0.0.10.json" dist/release/authorization-v0.0.10.json
+          cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-ubuntu-x64/subject/*.tgz dist/release/
+          cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/subject/*.exe dist/release/
+          cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip dist/release/
           cp dist/release/reverse-everything-cli-"$VERSION".tgz dist/release/
           cp dist/release/reverse-everything-skill-"$VERSION".zip dist/release/
           cp dist/release/openapi-v"$VERSION".json dist/release/
