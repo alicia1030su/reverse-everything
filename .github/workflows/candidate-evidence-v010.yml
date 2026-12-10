@@ -37,7 +37,7 @@ jobs:
             case: platform-ubuntu-x64
           - runner: windows-latest
             case: desktop-windows-x64
-          - runner: macos-15
+          - runner: macos-26-intel
             case: platform-macos-arm64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120

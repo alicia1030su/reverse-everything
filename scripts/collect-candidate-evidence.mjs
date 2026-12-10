@@ -189,7 +189,6 @@ async function signatureProbe(platform, subject, bundle) {
 async function runPlatformSmoke(platform, artifact, bundle) {
   if (platform === 'linux') {
     const release = path.join(root, 'dist', 'release');
-    const version = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8')).version;
     const cli = (await findFiles(release, file => file.endsWith('.tgz') && /reverse-everything-cli/i.test(path.basename(file))))[0];
     const server = (await findFiles(release, file => file.endsWith('.tar.gz') && /server/i.test(path.basename(file))))[0];
     const skill = (await findFiles(release, file => file.endsWith('.zip') && /reverse-everything-skill/i.test(path.basename(file))))[0];
@@ -263,6 +262,10 @@ export async function main() {
     'Evidence collection success, individual check results, platform acceptance and the release gate are distinct facts.',
     'A passing build or test does not by itself prove compatibility, authenticity or release readiness.',
   ];
+  const subjectArch = platform === 'darwin' ? 'arm64' : process.arch;
+  if (platform === 'darwin' && process.arch !== 'arm64') {
+    limitations.push('The macOS arm64 artifact was cross-built on an x64 runner; native arm64 execution was not performed.');
+  }
   const addCheck = (id, label, result, output, kind = 'log', extra = {}) => {
     const file = `${id}.log`;
     const body = `# ${id}\n# command: ${label}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${result.code ?? 'n/a'}\n\n${output}\n`;
@@ -389,7 +392,7 @@ export async function main() {
     runId,
     caseId,
     platform,
-    arch: process.arch,
+    arch: subjectArch,
     runner: process.env.RE_RUNNER || `${os.type()} ${os.release()}`,
     nodeVersion: process.version,
     startedAt,

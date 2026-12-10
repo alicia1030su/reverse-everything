@@ -62,7 +62,7 @@ jobs:
       - name: Require real original-client game compatibility evidence
         run: node --input-type=module -e "import {readFile} from 'node:fs/promises';for(const name of ['pixelknight','tron']){const value=JSON.parse(await readFile('artifacts/v007-game-compat/'+name+'.json','utf8'));if(value.evidenceStatus!=='VERIFIED'||value.originalClient!==true)throw new Error(name+' evidence missing')}"
   macos-smoke:
-    runs-on: macos-15
+    runs-on: macos-26-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
