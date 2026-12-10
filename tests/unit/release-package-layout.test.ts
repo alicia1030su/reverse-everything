@@ -81,4 +81,14 @@ describe('Ghidra release package layout', () => {
     expect(config).toMatch(/from:\s*\.\.\/\.\.\/dist\/desktop-runtime\/scripts\s+to:\s*scripts/);
     expect(config).toMatch(/from:\s*\.\.\/\.\.\/dist\/desktop-runtime\/node_modules\s+to:\s*node_modules/);
   });
+
+  it('finalizes the Windows portable zip after electron-builder uses the shared setup name', async () => {
+    const pkg = JSON.parse(await readFile('apps/desktop/package.json', 'utf8')) as { scripts: Record<string, string> };
+    expect(pkg.scripts.dist).toContain('scripts/finalize-desktop-artifacts.mjs');
+    const finalizer = await readFile('scripts/finalize-desktop-artifacts.mjs', 'utf8');
+    expect(finalizer).toContain('Reverse-Everything-Portable-');
+    // electron-builder 26 rejects per-target artifactName; the rename must happen after packaging.
+    const config = await readFile('apps/desktop/electron-builder.yml', 'utf8');
+    expect(config).not.toMatch(/artifactName:\s*Reverse-Everything-Portable/);
+  });
 });

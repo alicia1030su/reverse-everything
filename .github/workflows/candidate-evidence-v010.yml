@@ -51,6 +51,8 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - name: Install Chromium for the real browser smoke tests
+        run: npx playwright install chromium
       - name: Collect evidence and build the platform subject artifact
         id: collect
         continue-on-error: true

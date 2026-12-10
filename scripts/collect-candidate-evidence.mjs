@@ -320,17 +320,17 @@ export async function main() {
   // The Linux clean-install smoke exercises the exact CLI, server and Skill packages, not the
   // source tree. A package that cannot be installed and started is not an accepted subject.
   if (platform === 'linux') {
-    for (const script of ['package:cli', 'package:skill']) {
+    for (const [id, script] of [['package-cli', 'package:cli'], ['package-skill', 'package:skill']]) {
       const extra = await run(NPM.command, [...NPM.prefix, 'run', script], { timeoutMs: 1_800_000 });
-      const file = `${script}.log`;
-      const body = `# ${script}\n# command: npm run ${script}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${extra.code}\n\n${extra.output}\n`;
+      const file = `${id}.log`;
+      const body = `# ${id}\n# command: npm run ${script}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${extra.code}\n\n${extra.output}\n`;
       await writeFile(path.join(bundle, file), body);
       checks.push({
-        id: script, required: true, result: extra.code === 0 ? 'PASSED' : 'FAILED',
+        id, required: true, result: extra.code === 0 ? 'PASSED' : 'FAILED',
         steps: [`npm run ${script}`], evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'log' }],
         exitCode: extra.code, durationMs: 0,
       });
-      console.error(`${script}: ${extra.code === 0 ? 'PASSED' : `FAILED (exit ${extra.code})`}`);
+      console.error(`${id}: ${extra.code === 0 ? 'PASSED' : `FAILED (exit ${extra.code})`}`);
     }
   }
 
@@ -340,7 +340,8 @@ export async function main() {
   const artifact = await findSubject(platform);
   if (!artifact) {
     checks.push({ id: 'subject-artifact', required: true, result: 'FAILED', steps: ['Build the platform subject artifact'], evidence: [], exitCode: null, durationMs: 0 });
-    limitations.push('No platform subject artifact was produced; the subject hash cannot be established.');
+    checks.push({ id: 'platform-smoke', required: true, result: 'BLOCKED', steps: ['Run the platform-specific smoke against the exact subject'], evidence: [], exitCode: null, durationMs: 0 });
+    limitations.push('No platform subject artifact was produced; the subject hash and platform smoke cannot be established.');
   } else {
     const subjectDir = path.join(bundle, 'subject');
     await mkdir(subjectDir, { recursive: true });

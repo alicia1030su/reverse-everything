@@ -8,7 +8,7 @@
   "main": "dist/main.js",
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "dist": "node ../../scripts/prepare-desktop-dist.mjs && node ../../node_modules/electron-builder/cli.js --win --x64"
+    "dist": "node ../../scripts/prepare-desktop-dist.mjs && node ../../node_modules/electron-builder/cli.js --win --x64 && node ../../scripts/finalize-desktop-artifacts.mjs"
   },
   "devDependencies": {
     "electron": "38.2.0",
