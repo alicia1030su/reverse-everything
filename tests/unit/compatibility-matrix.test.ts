@@ -10,6 +10,14 @@ describe('compatibility evidence matrix', () => {
     expect(validateCompatibilityMatrix(matrix)).toEqual([]);
     expect(matrix.summary.VERIFIED).toBe(0);
     expect(matrix.summary.BLOCKED).toBe(3);
+    // A case that was not run must say "unknown" explicitly, not carry an all-zero digest.
+    expect(matrix.cases.every(item => item.subject.sha256 === null)).toBe(true);
+  });
+
+  it('rejects an all-zero subject hash even for a non-VERIFIED case', async () => {
+    const matrix = await fixture();
+    matrix.cases[0]!.subject.sha256 = '0'.repeat(64);
+    expect(validateCompatibilityMatrix(matrix).join(' ')).toMatch(/placeholder/i);
   });
 
   it('rejects VERIFIED without required checks, evidence and current provenance', async () => {

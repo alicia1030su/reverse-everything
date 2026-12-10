@@ -56,7 +56,7 @@ export async function assembleMatrix(input) {
       cases.push({
         ...templateCase,
         id: caseId,
-        subject: { ...templateCase.subject, commit },
+        subject: { ...templateCase.subject, commit, sha256: null },
         authorization: { id: authorization.id, scope: 'owned-build-artifact', expiresAt: authorization.expiresAt },
         status: 'BLOCKED',
         reasonCode,
@@ -108,8 +108,9 @@ export async function assembleMatrix(input) {
     if (REQUIRED_CASES.includes(templateCase.id)) continue;
     cases.push({
       ...templateCase,
-      subject: { ...templateCase.subject, commit },
+      subject: { ...templateCase.subject, commit, sha256: null },
       authorization: { id: authorization.id, scope: 'owned-build-artifact', expiresAt: authorization.expiresAt },
+      limitations: [...new Set([...(templateCase.limitations ?? []), 'Subject digest is null because this case was not run for this candidate.'])],
       provenance: {
         productVersion: template.productVersion,
         commit,

@@ -6,7 +6,7 @@ export interface CompatibilityEvidenceRef { path: string; sha256: string; kind: 
 export interface CompatibilityCheck { id: string; required: boolean; result: 'PASSED' | 'FAILED' | 'NOT_RUN' | 'BLOCKED'; steps: string[]; evidence: CompatibilityEvidenceRef[] }
 export interface CompatibilityCase {
   id: string; category: CompatibilityCategory;
-  subject: { kind: 'product' | 'open-source-client' | 'commercial-client' | 'physical-device'; name: string; version: string; commit?: string; sha256: string; license?: string };
+  subject: { kind: 'product' | 'open-source-client' | 'commercial-client' | 'physical-device'; name: string; version: string; commit?: string; sha256: string | null; license?: string };
   scope: { platform: string; arch: string; claim: string };
   authorization: { id: string; scope: string; expiresAt?: string };
   status: CompatibilityStatus; reasonCode?: string; limitations: string[]; checks: CompatibilityCheck[];
@@ -41,7 +41,8 @@ export function validateCompatibilityMatrix(value: unknown): string[] {
     if (typeof item.id !== 'string' || !item.id || item.id.length > 160 || ids.has(item.id)) itemErrors.push('id is invalid or duplicated'); else ids.add(item.id);
     if (!['desktop','game-client','physical-device','platform'].includes(item.category)) itemErrors.push('category is invalid');
     if (!STATUSES.includes(item.status)) itemErrors.push('status is invalid'); else summary[item.status]++;
-    if (!item.subject || !['product','open-source-client','commercial-client','physical-device'].includes(item.subject.kind) || typeof item.subject.name !== 'string' || !item.subject.name || typeof item.subject.version !== 'string' || !item.subject.version || !sha(item.subject.sha256)) itemErrors.push('subject identity is incomplete');
+    if (!item.subject || !['product','open-source-client','commercial-client','physical-device'].includes(item.subject.kind) || typeof item.subject.name !== 'string' || !item.subject.name || typeof item.subject.version !== 'string' || !item.subject.version || (item.subject.sha256 !== null && !sha(item.subject.sha256))) itemErrors.push('subject identity is incomplete');
+    if (typeof item.subject?.sha256 === 'string' && /^0{64}$/i.test(item.subject.sha256)) itemErrors.push('subject hash must not be a placeholder');
     if (item.subject?.commit !== undefined && (typeof item.subject.commit !== 'string' || !/^[0-9a-f]{40}$/i.test(item.subject.commit))) itemErrors.push('subject commit is invalid');
     if (!item.scope || typeof item.scope.platform !== 'string' || !item.scope.platform || typeof item.scope.arch !== 'string' || !item.scope.arch || typeof item.scope.claim !== 'string' || !item.scope.claim) itemErrors.push('scope is incomplete');
     if (!item.authorization || typeof item.authorization.id !== 'string' || !item.authorization.id || typeof item.authorization.scope !== 'string' || !item.authorization.scope) itemErrors.push('authorization is incomplete');
@@ -57,7 +58,7 @@ export function validateCompatibilityMatrix(value: unknown): string[] {
       if (check.result === 'PASSED') { passed.push(check); if (check.evidence.length === 0) itemErrors.push(`passed check ${check.id} lacks evidence`); }
     }
     if (item.status === 'VERIFIED') {
-      if (/^0{64}$/i.test(item.subject?.sha256 ?? '')) itemErrors.push('VERIFIED requires a real subject hash, not a placeholder');
+      if (typeof item.subject?.sha256 !== 'string' || /^0{64}$/i.test(item.subject.sha256)) itemErrors.push('VERIFIED requires a real subject hash, not a placeholder');
       if (!item.authorization?.id || /^(pending|not-provided)/i.test(item.authorization.id)) itemErrors.push('VERIFIED requires a resolved authorization id');
       const required = (item.checks ?? []).filter(check => check.required);
       if (required.length === 0 || required.some(check => check.result !== 'PASSED')) itemErrors.push('VERIFIED requires every required check to pass');
