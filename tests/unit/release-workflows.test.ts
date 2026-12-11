@@ -353,6 +353,7 @@ describe('release workflow identity gate', () => {
     expect(workflow).toContain('npx playwright test tests/e2e/game-compat.spec.ts --output="${{ runner.temp }}/v010-game-compat-evidence" --reporter=line');
     expect(workflow).toContain('GAME_COMPAT_EVIDENCE_DIR: ${{ runner.temp }}/v010-game-compat-evidence');
     expect(workflow.indexOf('npx playwright test tests/e2e/game-compat.spec.ts')).toBeLessThan(workflow.indexOf('node scripts/package-demo-assets.mjs'));
+    expect(workflow).not.toMatch(/cp dist\/release\/[^\n]+ dist\/release\//);
   });
 
   it('drives v0.0.5 upload publish and public verification by Release ID', async () => {
