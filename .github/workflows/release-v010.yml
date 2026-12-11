@@ -244,7 +244,7 @@ jobs:
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-ubuntu-x64/subject/*.tar.gz dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/subject/*.exe dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/additional-artifacts/*.zip dist/release/
-          cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip dist/release/
+          cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip "dist/release/Reverse-Everything-$VERSION-arm64-mac.zip"
           test -s dist/release/docker-image.json
           tar -czf dist/release/compatibility-evidence.tar.gz -C dist/compat .
       - name: Generate and verify release provenance
