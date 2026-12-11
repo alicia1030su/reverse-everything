@@ -350,6 +350,9 @@ describe('release workflow identity gate', () => {
     expect(workflow).toContain('docker run -d --name re-v010-health');
     expect(workflow).toContain('RE_GHIDRA_INSTALL_DIR');
     expect(workflow).toContain('sha256sum -c -');
+    expect(workflow).toContain('npx playwright test tests/e2e/game-compat.spec.ts --output="${{ runner.temp }}/v010-game-compat-evidence" --reporter=line');
+    expect(workflow).toContain('GAME_COMPAT_EVIDENCE_DIR: ${{ runner.temp }}/v010-game-compat-evidence');
+    expect(workflow.indexOf('npx playwright test tests/e2e/game-compat.spec.ts')).toBeLessThan(workflow.indexOf('node scripts/package-demo-assets.mjs'));
   });
 
   it('drives v0.0.5 upload publish and public verification by Release ID', async () => {
