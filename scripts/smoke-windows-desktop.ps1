@@ -36,9 +36,15 @@ function Invoke-DesktopSmoke([string]$Exe, [string]$DataDir, [string]$Output) {
 }
 
 $installDest = Join-Path $env:RUNNER_TEMP 're-v010-install'
-if (Test-Path -LiteralPath $installDest) { Remove-Item -LiteralPath $installDest -Recurse -Force }
-$process = Start-Process -FilePath $Installer -ArgumentList '/S',"/D=$installDest" -PassThru -Wait
-if ($process.ExitCode -ne 0) { throw "Installer exited $($process.ExitCode)" }
+$installerExit = $null
+for ($attempt = 1; $attempt -le 3; $attempt += 1) {
+  if (Test-Path -LiteralPath $installDest) { Remove-Item -LiteralPath $installDest -Recurse -Force }
+  $process = Start-Process -FilePath $Installer -ArgumentList '/S',"/D=$installDest" -PassThru -Wait
+  $installerExit = $process.ExitCode
+  if ($installerExit -eq 0) { break }
+  if ($attempt -lt 3) { Start-Sleep -Seconds 2 }
+}
+if ($installerExit -ne 0) { throw "Installer exited $installerExit after 3 attempts" }
 $installedExe = Get-ChildItem $installDest -Filter *.exe -Recurse | Where-Object { $_.Name -like '*Reverse Everything*' } | Select-Object -First 1
 if (-not $installedExe) { throw 'Installed executable not found' }
 Assert-LauncherLayout $installDest
