@@ -365,6 +365,21 @@ describe('release workflow identity gate', () => {
     expect(script).toContain('Installer exited $installerExit after 3 attempts');
   });
 
+  it('keeps macOS signing opt-in and credential-gated in v010 evidence', async () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const workflow = await readFile(path.join(root, '.github/workflows/candidate-evidence-v010.yml'), 'utf8');
+    expect(workflow).toContain('sign-macos:');
+    expect(workflow).toContain('default: false');
+    expect(workflow).toContain('RE_MACOS_SIGN: ${{ inputs.sign-macos }}');
+    expect(workflow).toContain('RE_MACOS_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}');
+    expect(workflow).toContain('APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}');
+    const collector = await readFile(path.join(root, 'scripts/collect-candidate-evidence.mjs'), 'utf8');
+    expect(collector).toContain("process.env.RE_MACOS_SIGN === 'true'");
+    expect(collector).toContain('scripts/package-macos-signed.mjs');
+    expect(collector).toContain('/usr/bin/spctl');
+    expect(collector).toContain('stapler');
+  });
+
   it('drives v0.0.5 upload publish and public verification by Release ID', async () => {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
     const workflow = await readFile(path.join(root, '.github/workflows/release-v005.yml'), 'utf8');
