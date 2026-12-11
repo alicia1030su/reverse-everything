@@ -245,13 +245,6 @@ jobs:
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/subject/*.exe dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/desktop-windows-x64/additional-artifacts/*.zip dist/release/
           cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip dist/release/
-          cp dist/release/reverse-everything-cli-"$VERSION".tgz dist/release/
-          cp dist/release/reverse-everything-skill-"$VERSION".zip dist/release/
-          cp dist/release/openapi-v"$VERSION".json dist/release/
-          cp dist/release/SBOM-v"$VERSION".json dist/release/
-          cp dist/release/demo-evidence.json dist/release/
-          cp dist/release/reverse-everything-game-compat-demo-"$VERSION".zip dist/release/
-          cp dist/release/reverse-everything-legacy-demo-"$VERSION".zip dist/release/
           test -s dist/release/docker-image.json
           tar -czf dist/release/compatibility-evidence.tar.gz -C dist/compat .
       - name: Generate and verify release provenance
