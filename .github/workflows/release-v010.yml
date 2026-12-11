@@ -195,7 +195,11 @@ jobs:
         env:
           BINARY_DIFF_OUTPUT_DIR: ${{ github.workspace }}/artifacts/binary-diff
         run: node scripts/verify-binary-diff.mjs
+      - name: Generate current-commit original-client game compatibility evidence
+        run: npx playwright test tests/e2e/game-compat.spec.ts --output="${{ runner.temp }}/v010-game-compat-evidence" --reporter=line
       - name: Package generic release assets
+        env:
+          GAME_COMPAT_EVIDENCE_DIR: ${{ runner.temp }}/v010-game-compat-evidence
         run: |
           set -euo pipefail
           node scripts/package-cli.mjs
