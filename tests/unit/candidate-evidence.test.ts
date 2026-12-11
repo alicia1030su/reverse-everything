@@ -267,4 +267,19 @@ describe('candidate report validation', () => {
     await writeFile(path.join(bundle, 'additional-artifacts/portable.zip'), 'tampered');
     await expect(verifyBundle(bundle, { commit: COMMIT, runId: RUN, caseId: WIN })).rejects.toThrow(/hash mismatch/i);
   });
+
+  it('validates notarization evidence and requires its matching check', () => {
+    const mac = 'platform-macos-arm64';
+    const value = report(mac);
+    const evidence = [{ path: 'notarization-assessment.log', sha256: sha256(Buffer.from('accepted')), kind: 'notarization-output' }];
+    value.notarization = { status: 'VERIFIED', assessment: 'ACCEPTED', stapled: false, ticketId: null, evidence };
+    value.checks.push({ id: 'notarization-status', required: true, result: 'PASSED', steps: ['assess'], evidence, exitCode: 0, durationMs: 1 });
+    expect(validateReport(value, { commit: COMMIT, runId: RUN, caseId: mac })).toEqual([]);
+    const missing = structuredClone(value);
+    missing.checks = missing.checks.filter(check => check.id !== 'notarization-status');
+    expect(validateReport(missing, { commit: COMMIT, runId: RUN, caseId: mac }).join(' ')).toMatch(/missing required check notarization-status/);
+    const wrongKind = structuredClone(value);
+    wrongKind.notarization!.evidence[0]!.kind = 'log';
+    expect(validateReport(wrongKind, { commit: COMMIT, runId: RUN, caseId: mac }).join(' ')).toMatch(/report\.notarization\.evidence contains an invalid reference/);
+  });
 });
