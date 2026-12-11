@@ -108,9 +108,42 @@ export function validateReport(report, { commit, runId, caseId } = {}) {
       if (!Array.isArray(check.evidence)) errors.push(`${label}.evidence is invalid`);
       else {
         for (const ref of check.evidence) {
-          if (!ref || !isSafeRelative(ref.path) || typeof ref.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(ref.sha256) || !['log', 'test-result', 'report', 'signature-output'].includes(ref.kind)) errors.push(`${label}.evidence contains an invalid reference`);
+          if (!ref || !isSafeRelative(ref.path) || typeof ref.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(ref.sha256) || !['log', 'test-result', 'report', 'signature-output', 'notarization-output'].includes(ref.kind)) errors.push(`${label}.evidence contains an invalid reference`);
         }
         if (check.result === 'PASSED' && check.evidence.length === 0) errors.push(`${label} is PASSED without evidence`);
+      }
+    }
+  }
+  if (report.signature !== undefined) {
+    const signature = report.signature;
+    if (!signature || typeof signature !== 'object' || Array.isArray(signature)) errors.push('report.signature is invalid');
+    else {
+      if (signature.status !== null && !['SIGNED_AND_VALID', 'UNSIGNED', 'INVALID'].includes(signature.status)) errors.push('report.signature.status is invalid');
+      if (!['VERIFIED', 'UNVERIFIED', 'BLOCKED'].includes(signature.verificationStatus)) errors.push('report.signature.verificationStatus is invalid');
+      if (!Array.isArray(signature.evidence)) errors.push('report.signature.evidence is invalid');
+      else {
+        for (const ref of signature.evidence) {
+          if (!ref || !isSafeRelative(ref.path) || typeof ref.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(ref.sha256) || ref.kind !== 'signature-output') errors.push('report.signature.evidence contains an invalid reference');
+        }
+        if (signature.status !== null && signature.verificationStatus === 'VERIFIED' && signature.evidence.length === 0) errors.push('verified report.signature requires evidence');
+      }
+    }
+  }
+  if (report.notarization !== undefined) {
+    const notarization = report.notarization;
+    if (!notarization || typeof notarization !== 'object' || Array.isArray(notarization)) errors.push('report.notarization is invalid');
+    else {
+      if (!['VERIFIED', 'UNVERIFIED', 'BLOCKED'].includes(notarization.status)) errors.push('report.notarization.status is invalid');
+      if (!['ACCEPTED', 'REJECTED', 'NOT_RUN', 'UNKNOWN'].includes(notarization.assessment)) errors.push('report.notarization.assessment is invalid');
+      if (typeof notarization.stapled !== 'boolean') errors.push('report.notarization.stapled is invalid');
+      if (notarization.ticketId !== null && (typeof notarization.ticketId !== 'string' || !notarization.ticketId || notarization.ticketId.length > 200)) errors.push('report.notarization.ticketId is invalid');
+      if (notarization.status !== 'VERIFIED' && (typeof notarization.reasonCode !== 'string' || !notarization.reasonCode)) errors.push('non-VERIFIED report.notarization requires reasonCode');
+      if (!Array.isArray(notarization.evidence)) errors.push('report.notarization.evidence is invalid');
+      else {
+        for (const ref of notarization.evidence) {
+          if (!ref || !isSafeRelative(ref.path) || typeof ref.sha256 !== 'string' || !/^[0-9a-f]{64}$/i.test(ref.sha256) || ref.kind !== 'notarization-output') errors.push('report.notarization.evidence contains an invalid reference');
+        }
+        if (notarization.status === 'VERIFIED' && (notarization.assessment !== 'ACCEPTED' || notarization.evidence.length === 0)) errors.push('VERIFIED report.notarization requires an accepted assessment and evidence');
       }
     }
   }
@@ -120,6 +153,7 @@ export function validateReport(report, { commit, runId, caseId } = {}) {
   }
   const presentIds = new Set(Array.isArray(report.checks) ? report.checks.map(check => check?.id).filter(Boolean) : []);
   for (const id of requiredIds) if (!presentIds.has(id)) errors.push(`report is missing required check ${id}`);
+  if (report.notarization !== undefined && !presentIds.has('notarization-status')) errors.push('report is missing required check notarization-status');
 
   const checksPassed = Array.isArray(report.checks) && report.checks.every(check => check?.result === 'PASSED');
   if (typeof report.allPassed !== 'boolean') errors.push('report.allPassed is invalid');
@@ -224,6 +258,10 @@ export async function verifyBundle(bundleDir, { commit, runId, caseId } = {}) {
       const actual = await fileDigest(path.join(bundleDir, ref.path));
       if (actual.sha256 !== ref.sha256) throw new Error(`Report evidence hash mismatch: ${ref.path}`);
     }
+  }
+  for (const ref of [...(report.signature?.evidence ?? []), ...(report.notarization?.evidence ?? [])]) {
+    const actual = await fileDigest(path.join(bundleDir, ref.path));
+    if (actual.sha256 !== ref.sha256) throw new Error(`Signature evidence hash mismatch: ${ref.path}`);
   }
   const subject = await fileDigest(path.join(bundleDir, report.subject.path));
   if (subject.sha256 !== report.subject.sha256 || subject.size !== report.subject.size) throw new Error('Subject artifact hash does not match the report');
