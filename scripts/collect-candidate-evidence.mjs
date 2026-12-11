@@ -13,6 +13,7 @@
  *   releaseGate        - always NOT_EVALUATED here; the release workflow evaluates it later.
  */
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { readFile, readdir, cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,7 +97,7 @@ async function findFiles(dir, predicate, limit = 1000) {
   return results.sort();
 }
 
-function platformPackage(platform) {
+async function platformPackage(platform) {
   if (platform === 'linux') {
     return { label: 'npm run package:server', command: NPM.command, args: [...NPM.prefix, 'run', 'package:server'] };
   }
@@ -104,10 +105,30 @@ function platformPackage(platform) {
     return { label: 'npm run dist -w @reverse/desktop', command: NPM.command, args: [...NPM.prefix, 'run', 'dist', '-w', '@reverse/desktop'] };
   }
   if (platform === 'darwin') {
+    // The runner is x64 and node_modules/electron/dist is therefore x64. Download the exact
+    // arm64 Electron artifact, verify it against the installed checksums, and point electron-builder
+    // at it so the accepted zip really contains an arm64 executable.
+    const desktopPackage = JSON.parse(await readFile(path.join(root, 'apps', 'desktop', 'package.json'), 'utf8'));
+    const electronVersion = desktopPackage.devDependencies?.electron;
+    if (typeof electronVersion !== 'string') throw new Error('Electron version is missing from apps/desktop/package.json');
+    const electronDist = path.join(root, 'dist', 'electron-arm64');
+    const marker = path.join(electronDist, 'Electron.app', 'Contents', 'MacOS', 'Electron');
+    if (!existsSync(marker)) {
+      const zip = path.join(root, 'dist', `electron-v${electronVersion}-darwin-arm64.zip`);
+      const url = `https://github.com/electron/electron/releases/download/v${electronVersion}/electron-v${electronVersion}-darwin-arm64.zip`;
+      const download = await run('curl', ['-L', '--fail', '-o', zip, url], { timeoutMs: 600_000 });
+      if (download.code !== 0) throw new Error(`arm64 Electron download failed: ${download.output.slice(-500)}`);
+      const checksums = JSON.parse(await readFile(path.join(root, 'node_modules', 'electron', 'checksums.json'), 'utf8'));
+      const expected = checksums[`electron-v${electronVersion}-darwin-arm64.zip`];
+      const actual = sha256(await readFile(zip));
+      if (typeof expected !== 'string' || actual !== expected) throw new Error('arm64 Electron checksum mismatch');
+      const extract = await run('unzip', ['-q', zip, '-d', electronDist], { timeoutMs: 600_000 });
+      if (extract.code !== 0 || !existsSync(marker)) throw new Error('arm64 Electron extraction failed');
+    }
     return {
-      label: 'electron-builder --mac --arm64 --zip (unsigned)',
+      label: 'electron-builder --mac --arm64 --zip (unsigned, arm64 Electron)',
       command: process.execPath,
-      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', 'zip', '--arm64', '--publish', 'never'],
+      args: [path.join(root, 'node_modules', 'electron-builder', 'cli.js'), '--mac', 'zip', '--arm64', '--publish', 'never', `--config.electronDist=${electronDist}`],
       cwd: path.join(root, 'apps', 'desktop'),
     };
   }
@@ -317,7 +338,7 @@ export async function main() {
     });
     console.error(`desktop-runtime: ${runtimeResult.code === 0 ? 'PASSED' : `FAILED (exit ${runtimeResult.code})`}`);
   }
-  const pkg = platformPackage(platform);
+  const pkg = await platformPackage(platform);
   const packageResult = await run(pkg.command, pkg.args, { timeoutMs: 1_800_000, ...(pkg.cwd ? { cwd: pkg.cwd } : {}) });
   const packageBody = `# package\n# command: ${pkg.label}\n# commit: ${commit}\n# runId: ${runId}\n# exit: ${packageResult.code}\n\n${packageResult.output}\n`;
   await writeFile(path.join(bundle, 'package.log'), packageBody);
