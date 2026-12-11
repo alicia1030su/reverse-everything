@@ -348,6 +348,8 @@ describe('release workflow identity gate', () => {
     expect(workflow).toContain('node scripts/release-atomic.mjs verify-public');
     expect(workflow).toContain('desktop-windows-x64/additional-artifacts/*.zip');
     expect(workflow).toContain('docker run -d --name re-v010-health');
+    expect(workflow).toContain('RE_GHIDRA_INSTALL_DIR');
+    expect(workflow).toContain('sha256sum -c -');
   });
 
   it('drives v0.0.5 upload publish and public verification by Release ID', async () => {
