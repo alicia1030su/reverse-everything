@@ -93,6 +93,7 @@ export async function assembleMatrix(input) {
       limitations,
       checks,
       ...(report.signature ? { signature: { ...report.signature, evidence: prefixEvidence(report.signature.evidence, commit, runId, caseId) } } : {}),
+      ...(report.notarization ? { notarization: { ...report.notarization, evidence: prefixEvidence(report.notarization.evidence, commit, runId, caseId) } } : {}),
       provenance: {
         productVersion: template.productVersion,
         commit,
