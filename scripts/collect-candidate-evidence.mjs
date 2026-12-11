@@ -21,6 +21,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   CASE_PLATFORM, PLATFORM_CASE, bundleDirectory, buildManifest, sha256, verifyBundle,
 } from './lib/candidate-evidence.mjs';
+import { classifyCodesign, classifyNotarization } from './lib/macos-signature.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -125,6 +126,14 @@ async function platformPackage(platform) {
       const extract = await run('unzip', ['-q', zip, '-d', electronDist], { timeoutMs: 600_000 });
       if (extract.code !== 0 || !existsSync(marker)) throw new Error('arm64 Electron extraction failed');
     }
+    if (process.env.RE_MACOS_SIGN === 'true') {
+      return {
+        label: 'scripts/package-macos-signed.mjs (Developer ID signing and notarization, arm64 Electron)',
+        command: process.execPath,
+        args: [path.join(root, 'scripts', 'package-macos-signed.mjs')],
+        cwd: root,
+      };
+    }
     return {
       label: 'electron-builder --mac --arm64 --zip (unsigned, arm64 Electron)',
       command: process.execPath,
@@ -167,11 +176,14 @@ async function signatureProbe(platform, subject, bundle) {
     const status = String(parsed?.status ?? '').toLowerCase();
     const signatureStatus = status === 'valid' ? 'SIGNED_AND_VALID' : ['notsigned', 'unknown'].includes(status) ? 'UNSIGNED' : 'INVALID';
     return {
-      status: signatureStatus,
-      verificationStatus: result.code === 0 && signatureStatus !== 'INVALID' ? 'VERIFIED' : 'BLOCKED',
-      ...(parsed?.signer ? { signer: String(parsed.signer) } : {}),
-      evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
-      limitations: signatureStatus === 'SIGNED_AND_VALID' ? [] : [`Authenticode status is ${status || 'unknown'}; the artifact is not treated as signed`],
+      signature: {
+        status: signatureStatus,
+        verificationStatus: result.code === 0 && signatureStatus !== 'INVALID' ? 'VERIFIED' : 'BLOCKED',
+        ...(parsed?.signer ? { signer: String(parsed.signer) } : {}),
+        evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
+        limitations: signatureStatus === 'SIGNED_AND_VALID' ? [] : [`Authenticode status is ${status || 'unknown'}; the artifact is not treated as signed`],
+      },
+      notarization: undefined,
     };
   }
   if (platform === 'darwin') {
@@ -189,20 +201,25 @@ async function signatureProbe(platform, subject, bundle) {
       const file = 'signature-output.txt';
       const body = `# exit: ${result.code}\n${result.output}\n`;
       await writeFile(path.join(bundle, file), body);
-      const lower = result.output.toLowerCase();
-      const unsigned = lower.includes('not signed') || lower.includes('adhoc') || lower.includes('ad-hoc');
-      if (unsigned) {
+      const displayStatus = classifyCodesign(result.output, result.code);
+      if (displayStatus === 'UNSIGNED') {
         return {
-          status: 'UNSIGNED', verificationStatus: 'VERIFIED',
-          evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
-          limitations: ['codesign reports the app as unsigned; it is not notarized and Gatekeeper may block it'],
+          signature: {
+            status: 'UNSIGNED', verificationStatus: 'VERIFIED',
+            evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
+            limitations: ['codesign reports the app as unsigned; it is not notarized and Gatekeeper may block it'],
+          },
+          notarization: undefined,
         };
       }
-      if (result.code !== 0) {
+      if (displayStatus === 'INVALID') {
         return {
-          status: 'INVALID', verificationStatus: 'BLOCKED',
-          evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
-          limitations: ['codesign could not read a valid signature status'],
+          signature: {
+            status: 'INVALID', verificationStatus: 'BLOCKED',
+            evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
+            limitations: ['codesign could not read a valid signature status'],
+          },
+          notarization: undefined,
         };
       }
       const verify = await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], { timeoutMs: 120_000 });
@@ -210,7 +227,7 @@ async function signatureProbe(platform, subject, bundle) {
       await writeFile(path.join(bundle, 'signature-verify.log'), verifyBody);
       const verified = verify.code === 0;
       const authority = result.output.split(/\r?\n/).find(line => /^Authority=/i.test(line))?.slice('Authority='.length);
-      return {
+      const signature = {
         status: verified ? 'SIGNED_AND_VALID' : 'INVALID',
         verificationStatus: verified ? 'VERIFIED' : 'BLOCKED',
         ...(verified ? { signer: authority || 'not-captured (codesign verified)' } : {}),
@@ -218,8 +235,32 @@ async function signatureProbe(platform, subject, bundle) {
           { path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' },
           { path: 'signature-verify.log', sha256: sha256(Buffer.from(verifyBody)), kind: 'signature-output' },
         ],
-        limitations: verified ? ['codesign verified the signature; notarization was not verified'] : ['codesign signature verification failed'],
+        limitations: verified ? [] : ['codesign signature verification failed'],
       };
+      if (!verified) return { signature, notarization: undefined };
+
+      const assessment = await run('/usr/bin/spctl', ['--assess', '--type', 'execution', '--verbose=4', app], { timeoutMs: 120_000 });
+      const assessmentBody = `# spctl --assess --type execution\n# exit: ${assessment.code}\n\n${assessment.output}\n`;
+      await writeFile(path.join(bundle, 'notarization-assessment.log'), assessmentBody);
+      const staple = await run('/usr/bin/xcrun', ['stapler', 'validate', app], { timeoutMs: 120_000 });
+      const stapleBody = `# xcrun stapler validate\n# exit: ${staple.code}\n\n${staple.output}\n`;
+      await writeFile(path.join(bundle, 'notarization-staple.log'), stapleBody);
+      const classification = classifyNotarization(assessment.output, assessment.code);
+      const notarization = {
+        status: classification.status,
+        assessment: classification.assessment,
+        stapled: staple.code === 0,
+        ticketId: null,
+        ...(classification.reasonCode ? { reasonCode: classification.reasonCode } : {}),
+        evidence: [
+          { path: 'notarization-assessment.log', sha256: sha256(Buffer.from(assessmentBody)), kind: 'notarization-output' },
+          { path: 'notarization-staple.log', sha256: sha256(Buffer.from(stapleBody)), kind: 'notarization-output' },
+        ],
+      };
+      const notarizationLimitations = classification.status === 'VERIFIED'
+        ? ['Gatekeeper accepted the signed app; ticket stapling status is recorded separately']
+        : [`macOS notarization is ${classification.status.toLowerCase()} (${classification.reasonCode ?? classification.assessment})`];
+      return { signature: { ...signature, limitations: notarizationLimitations }, notarization };
     } finally {
       await rm(temporary, { recursive: true, force: true });
     }
@@ -368,6 +409,7 @@ export async function main() {
 
   let subject;
   let signature;
+  let notarization;
   const additionalArtifacts = [];
   const artifact = await findSubject(platform);
   if (!artifact) {
@@ -393,7 +435,9 @@ export async function main() {
       additionalArtifacts.push({ path: `additional-artifacts/${path.basename(portable)}`, sha256: sha256(extraBytes), size: extraBytes.length, role: 'windows-portable' });
     }
     try {
-      signature = await signatureProbe(platform, artifact, bundle);
+      const probe = await signatureProbe(platform, artifact, bundle);
+      signature = probe?.signature;
+      notarization = probe?.notarization;
       if (signature) {
         checks.push({
           id: 'signature-status', required: true, result: signature.verificationStatus === 'VERIFIED' ? 'PASSED' : 'FAILED',
@@ -401,6 +445,15 @@ export async function main() {
           evidence: signature.evidence, exitCode: 0, durationMs: 0,
         });
         limitations.push(...signature.limitations);
+      }
+      if (notarization) {
+        checks.push({
+          id: 'notarization-status', required: true,
+          result: notarization.status === 'VERIFIED' ? 'PASSED' : notarization.status === 'BLOCKED' ? 'BLOCKED' : 'FAILED',
+          steps: ['Assess the signed app with Gatekeeper and record ticket stapling separately'],
+          evidence: notarization.evidence, exitCode: 0, durationMs: 0,
+        });
+        limitations.push(...(notarization.reasonCode ? [`Notarization reason: ${notarization.reasonCode}`] : []));
       }
     } catch (error) {
       checks.push({ id: 'signature-status', required: true, result: 'BLOCKED', steps: ['Run the platform signature verifier'], evidence: [], exitCode: null, durationMs: 0 });
@@ -446,6 +499,7 @@ export async function main() {
     subject,
     ...(additionalArtifacts.length ? { additionalArtifacts } : {}),
     ...(signature ? { signature } : {}),
+    ...(notarization ? { notarization } : {}),
     allPassed,
     collectionStatus: 'COMPLETED',
     platformAcceptance: allPassed ? 'PASSED' : 'FAILED',

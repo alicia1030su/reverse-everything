@@ -11,7 +11,7 @@ async function verifyEvidence(matrix, evidenceRoot) {
   const errors = [];
   const base = path.resolve(evidenceRoot);
   for (const item of matrix.cases) {
-    const refs = [...(item.checks ?? []).flatMap(check => check.evidence), ...(item.signature?.evidence ?? [])];
+    const refs = [...(item.checks ?? []).flatMap(check => check.evidence), ...(item.signature?.evidence ?? []), ...(item.notarization?.evidence ?? [])];
     for (const ref of refs) {
       const target = path.resolve(base, ref.path);
       const relative = path.relative(base, target);

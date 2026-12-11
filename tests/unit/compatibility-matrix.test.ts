@@ -45,4 +45,19 @@ describe('compatibility evidence matrix', () => {
     const wrongKind = await fixture(); wrongKind.cases[0]!.signature = { status: 'INVALID', verificationStatus: 'VERIFIED', evidence: [{ path: 'artifacts/compatibility/fake.log', sha256: 'a'.repeat(64), kind: 'log' }] };
     expect(validateCompatibilityMatrix(wrongKind).join(' ')).toMatch(/signature evidence is invalid/);
   });
+
+  it('accepts verified notarization only with an accepted assessment and dedicated evidence', async () => {
+    const matrix = await fixture();
+    matrix.cases[0]!.notarization = {
+      status: 'VERIFIED', assessment: 'ACCEPTED', stapled: false, ticketId: null,
+      evidence: [{ path: 'artifacts/compatibility/notarization.log', sha256: 'a'.repeat(64), kind: 'notarization-output' }],
+    };
+    expect(validateCompatibilityMatrix(matrix)).toEqual([]);
+    const rejected = structuredClone(matrix);
+    rejected.cases[0]!.notarization = { ...rejected.cases[0]!.notarization!, status: 'BLOCKED', assessment: 'REJECTED' };
+    expect(validateCompatibilityMatrix(rejected).join(' ')).toMatch(/non-VERIFIED notarization requires reasonCode/);
+    const wrongKind = structuredClone(matrix);
+    wrongKind.cases[0]!.notarization!.evidence[0]!.kind = 'log';
+    expect(validateCompatibilityMatrix(wrongKind).join(' ')).toMatch(/notarization evidence is invalid/);
+  });
 });

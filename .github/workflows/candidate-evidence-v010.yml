@@ -22,6 +22,11 @@ on:
         description: Candidate commit SHA to collect evidence for
         required: true
         type: string
+      sign-macos:
+        description: Build the macOS subject with Developer ID signing and notarization
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -59,6 +64,13 @@ jobs:
         env:
           RE_RUNNER: ${{ matrix.runner }}
           RE_EVIDENCE_RUN_ID: ${{ github.run_id }}
+          RE_MACOS_SIGN: ${{ inputs.sign-macos }}
+          RE_MACOS_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: node scripts/collect-candidate-evidence.mjs "${{ inputs.commit }}" "$RE_EVIDENCE_RUN_ID" "${{ matrix.case }}"
       - uses: actions/upload-artifact@v7
         if: always()

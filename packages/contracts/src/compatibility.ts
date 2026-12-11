@@ -1,8 +1,18 @@
 export const COMPATIBILITY_SCHEMA_VERSION = 1 as const;
 export type CompatibilityStatus = 'VERIFIED' | 'PARTIAL' | 'UNVERIFIED' | 'BLOCKED' | 'UNSUPPORTED';
 export type SignatureStatus = 'SIGNED_AND_VALID' | 'UNSIGNED' | 'INVALID';
+export type NotarizationStatus = 'VERIFIED' | 'UNVERIFIED' | 'BLOCKED';
+export type NotarizationAssessment = 'ACCEPTED' | 'REJECTED' | 'NOT_RUN' | 'UNKNOWN';
 export type CompatibilityCategory = 'desktop' | 'game-client' | 'physical-device' | 'platform';
-export interface CompatibilityEvidenceRef { path: string; sha256: string; kind: 'log' | 'screenshot' | 'report' | 'signature-output' | 'test-result' }
+export interface CompatibilityEvidenceRef { path: string; sha256: string; kind: 'log' | 'screenshot' | 'report' | 'signature-output' | 'notarization-output' | 'test-result' }
+export interface CompatibilityNotarization {
+  status: NotarizationStatus;
+  assessment: NotarizationAssessment;
+  stapled: boolean;
+  ticketId: string | null;
+  reasonCode?: string;
+  evidence: CompatibilityEvidenceRef[];
+}
 export interface CompatibilityCheck { id: string; required: boolean; result: 'PASSED' | 'FAILED' | 'NOT_RUN' | 'BLOCKED'; steps: string[]; evidence: CompatibilityEvidenceRef[] }
 export interface CompatibilityCase {
   id: string; category: CompatibilityCategory;
@@ -11,6 +21,7 @@ export interface CompatibilityCase {
   authorization: { id: string; scope: string; expiresAt?: string };
   status: CompatibilityStatus; reasonCode?: string; limitations: string[]; checks: CompatibilityCheck[];
   signature?: { status: SignatureStatus | null; verificationStatus: 'VERIFIED' | 'UNVERIFIED' | 'BLOCKED'; signer?: string; evidence: CompatibilityEvidenceRef[] };
+  notarization?: CompatibilityNotarization;
   provenance: { productVersion: string; commit: string; runId: string; runner: string; startedAt: string; finishedAt: string };
 }
 export interface CompatibilityMatrix {
@@ -74,6 +85,19 @@ export function validateCompatibilityMatrix(value: unknown): string[] {
       if (item.signature.status === 'UNSIGNED' && (item.signature.verificationStatus !== 'VERIFIED' || item.signature.evidence.length === 0)) itemErrors.push('UNSIGNED requires platform verifier evidence');
       if (item.signature.status === 'INVALID' && (item.signature.verificationStatus !== 'VERIFIED' || item.signature.evidence.length === 0)) itemErrors.push('INVALID requires completed verifier evidence');
       if (!Array.isArray(item.signature.evidence) || item.signature.evidence.some(evidence => !evidence || !safeRelativePath(evidence.path) || !sha(evidence.sha256) || evidence.kind !== 'signature-output')) itemErrors.push('signature evidence is invalid');
+    }
+    if (item.notarization !== undefined) {
+      const notarization = item.notarization;
+      if (!notarization || typeof notarization !== 'object') itemErrors.push('notarization is invalid');
+      else {
+        if (!['VERIFIED','UNVERIFIED','BLOCKED'].includes(notarization.status)) itemErrors.push('notarization status is invalid');
+        if (!['ACCEPTED','REJECTED','NOT_RUN','UNKNOWN'].includes(notarization.assessment)) itemErrors.push('notarization assessment is invalid');
+        if (typeof notarization.stapled !== 'boolean') itemErrors.push('notarization stapled flag is invalid');
+        if (notarization.ticketId !== null && (typeof notarization.ticketId !== 'string' || !notarization.ticketId || notarization.ticketId.length > 200)) itemErrors.push('notarization ticketId is invalid');
+        if (notarization.status !== 'VERIFIED' && (typeof notarization.reasonCode !== 'string' || !notarization.reasonCode)) itemErrors.push('non-VERIFIED notarization requires reasonCode');
+        if (notarization.status === 'VERIFIED' && (notarization.assessment !== 'ACCEPTED' || !Array.isArray(notarization.evidence) || notarization.evidence.length === 0)) itemErrors.push('VERIFIED notarization requires an accepted assessment and evidence');
+        if (!Array.isArray(notarization.evidence) || notarization.evidence.some(evidence => !evidence || !safeRelativePath(evidence.path) || !sha(evidence.sha256) || evidence.kind !== 'notarization-output')) itemErrors.push('notarization evidence is invalid');
+      }
     }
     errors.push(...itemErrors.map(error => `${label}: ${error}`));
   }
