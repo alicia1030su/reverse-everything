@@ -357,6 +357,14 @@ describe('release workflow identity gate', () => {
     expect(workflow).toContain('cp dist/compat/evidence/candidate-"$COMMIT"/run-"$EVIDENCE_RUN_ID"/platform-macos-arm64/subject/*.zip "dist/release/Reverse-Everything-$VERSION-arm64-mac.zip"');
   });
 
+  it('retries transient Windows installer crashes during v010 evidence', async () => {
+    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+    const script = await readFile(path.join(root, 'scripts/smoke-windows-desktop.ps1'), 'utf8');
+    expect(script).toContain('for ($attempt = 1; $attempt -le 3; $attempt += 1)');
+    expect(script).toContain('if ($installerExit -eq 0) { break }');
+    expect(script).toContain('Installer exited $installerExit after 3 attempts');
+  });
+
   it('drives v0.0.5 upload publish and public verification by Release ID', async () => {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
     const workflow = await readFile(path.join(root, '.github/workflows/release-v005.yml'), 'utf8');
