@@ -170,18 +170,18 @@ async function signatureProbe(platform, subject, bundle) {
       await writeFile(path.join(bundle, file), body);
       const lower = result.output.toLowerCase();
       const unsigned = lower.includes('not signed') || lower.includes('adhoc') || lower.includes('ad-hoc');
-      if (result.code !== 0) {
-        return {
-          status: 'INVALID', verificationStatus: 'BLOCKED',
-          evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
-          limitations: ['codesign could not read a valid signature status'],
-        };
-      }
       if (unsigned) {
         return {
           status: 'UNSIGNED', verificationStatus: 'VERIFIED',
           evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
           limitations: ['codesign reports the app as unsigned; it is not notarized and Gatekeeper may block it'],
+        };
+      }
+      if (result.code !== 0) {
+        return {
+          status: 'INVALID', verificationStatus: 'BLOCKED',
+          evidence: [{ path: file, sha256: sha256(Buffer.from(body)), kind: 'signature-output' }],
+          limitations: ['codesign could not read a valid signature status'],
         };
       }
       const verify = await run('/usr/bin/codesign', ['--verify', '--deep', '--strict', app], { timeoutMs: 120_000 });
